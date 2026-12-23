@@ -14,5 +14,6 @@ cadquery-ocp
 pyamg>=5.0          # schneller Löser für große Energiegleichungen (Baugruppen)
 imageio>=2.30
 imageio-ffmpeg>=0.4
+py7zr>=1.0            # OpenFOAM für Windows auspacken (tools/openfoam_windows.py)
 openpyxl>=3.1         # Export nach Excel
 cantera>=3.0          # Abgas-Stoffwerte (c_p, λ, μ) aus der Zusammensetzung bis 1000 °C; optional, ohne: Näherung

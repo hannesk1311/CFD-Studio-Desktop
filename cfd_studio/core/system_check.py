@@ -23,10 +23,10 @@ from cfd_studio.solver.openfoam_manager import (
 
 ESI_INSTALL = ("curl -s https://dl.openfoam.com/add-debian-repo.sh | sudo bash && "
                "sudo apt-get install -y openfoam2506-default")
-WINDOWS_INSTALL = ("OpenFOAM für Windows von https://www.openfoam.com laden und den Ordner unter "
-                   "Extras → Einstellungen angeben")
-MSMPI_INSTALL = ("Microsoft MPI 10 (64 Bit) installieren – das Installationsprogramm msmpisetup.exe liegt dem "
-                 "OpenFOAM-Paket für Windows bei (Ordner thirdParty)")
+WINDOWS_INSTALL = ("Startmenü: „CFD Studio – OpenFOAM für Windows einrichten“ (lädt etwa 200 MB). Liegt OpenFOAM "
+                   "schon woanders: Ordner unter Extras → Einstellungen angeben")
+MSMPI_INSTALL = ("Startmenü: „CFD Studio – OpenFOAM für Windows einrichten“, oder Microsoft MPI 10 (64 Bit) "
+                 "installieren (msmpisetup.exe)")
 TOOLS = (("simpleFoam", "Solver"), ("chtMultiRegionSimpleFoam", "Solver Wärmeübertragung"),
          ("blockMesh", "Hintergrundnetz"), ("snappyHexMesh", "Vernetzung"),
          ("surfaceFeatureExtract", "Kantenerkennung"), ("checkMesh", "Netzprüfung"),

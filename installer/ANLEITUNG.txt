@@ -11,29 +11,49 @@ VORAUSSETZUNGEN
   besser 22H2). Die Version steht unter Start → Einstellungen →
   System → Info.
 - Ein PC mit Intel- oder AMD-Prozessor (keine ARM-Geräte).
-- Virtualisierung im BIOS/UEFI eingeschaltet (für WSL2). Das ist bei den
-  meisten PCs schon so.
 - Arbeitsspeicher: 8 GB reichen für kleine Modelle, für Wärmetauscher
   16 GB oder mehr.
-- Etwa 2 GB Platz für CFD Studio, 3 GB für Ubuntu mit OpenFOAM.
+- Etwa 2 GB Platz für CFD Studio und 1 GB für OpenFOAM (während der
+  Einrichtung 2 GB). Internetverbindung für OpenFOAM (200 MB).
 
 
-SCHRITT 1 – CFD STUDIO INSTALLIEREN (ca. 5 Minuten)
----------------------------------------------------
+SCHRITT 1 – INSTALLIEREN (ca. 10 Minuten)
+-----------------------------------------
 1. Die Datei CFD_Studio_Setup_....exe doppelt anklicken.
 2. Erscheint „Der Computer wurde durch Windows geschützt“:
    „Weitere Informationen“ → „Trotzdem ausführen“.
    (Die Datei ist nicht kostenpflichtig signiert, deshalb diese Warnung.)
-3. Den Schritten folgen. Administratorrechte sind nicht nötig.
+3. Den Schritten folgen. Administratorrechte sind nicht nötig. Das
+   Häkchen bei „OpenFOAM für Windows mit einrichten“ stehen lassen: Das
+   Setup lädt den Rechenkern OpenFOAM dann selbst und richtet ihn ein.
 4. Danach steht CFD Studio im Startmenü und auf Wunsch auf dem Desktop.
 
-Ab hier lässt sich das Programm schon bedienen: Geometrie importieren,
-Einstellungen vornehmen. Zum Vernetzen und Rechnen fehlt noch OpenFOAM
-(Schritt 2 und 3).
+Damit ist alles fertig für Strömung und Wärme. Hat das Laden von OpenFOAM
+nicht geklappt: Startmenü → „CFD Studio – OpenFOAM für Windows
+einrichten“.
 
 
-SCHRITT 2 – LINUX-TEIL (WSL2 MIT UBUNTU) EINRICHTEN (ca. 15 Minuten)
---------------------------------------------------------------------
+SCHRITT 2 – PRÜFEN
+------------------
+CFD Studio starten → Menü „Extras“ → „Systemprüfung“.
+Alle Zeilen außer CalculiX sollten grün sein. Fehlt etwas, steht in der
+Spalte „Behebung“, was zu tun ist (Doppelklick kopiert den Text).
+
+Zum Ausprobieren: Hilfe → „Beispielprojekt öffnen (90°-Rohrbogen)“,
+dann „Netz erzeugen“ und „Berechnung starten“.
+
+
+NUR BEI BEDARF: WSL2 (LINUX UNTER WINDOWS)
+------------------------------------------
+Nötig für die Festigkeitsrechnung (CalculiX). Ist WSL2 eingerichtet,
+rechnet CFD Studio bei der Einstellung „Automatisch“ dort. Umschalten:
+Extras → Einstellungen → Berechnungssystem. Einmalig sind
+Administratorrechte und ein Neustart nötig, etwa 3 GB Platz und
+eingeschaltete Virtualisierung im BIOS/UEFI.
+
+
+WSL2 A – UBUNTU EINRICHTEN (ca. 15 Minuten)
+-------------------------------------------
 1. Start-Taste, „PowerShell“ eintippen, Rechtsklick auf
    „Windows PowerShell“ → „Als Administrator ausführen“.
 2. Eintippen und Enter drücken:
@@ -53,32 +73,22 @@ SCHRITT 2 – LINUX-TEIL (WSL2 MIT UBUNTU) EINRICHTEN (ca. 15 Minuten)
    Passworts erscheinen keine Zeichen, das ist normal.
 
 
-SCHRITT 3 – OPENFOAM INSTALLIEREN (ca. 10 Minuten)
---------------------------------------------------
+WSL2 B – OPENFOAM UND CALCULIX INSTALLIEREN (ca. 10 Minuten)
+------------------------------------------------------------
 Im Ubuntu-Fenster diese Zeile eintippen (oder kopieren und mit
 Rechtsklick einfügen) und Enter drücken:
 
-    curl -s https://dl.openfoam.com/add-debian-repo.sh | sudo bash && sudo apt-get install -y openfoam2506-default
+    curl -s https://dl.openfoam.com/add-debian-repo.sh | sudo bash && sudo apt-get install -y openfoam2506-default calculix-ccx
 
-Ubuntu fragt einmal nach dem Passwort aus Schritt 2. Warten, bis die
+Ubuntu fragt einmal nach dem Passwort aus Schritt A. Warten, bis die
 Eingabezeile wieder erscheint.
-
-
-SCHRITT 4 – PRÜFEN
-------------------
-CFD Studio starten → Menü „Extras“ → „Systemprüfung“.
-Alle Zeilen sollten grün sein. Fehlt etwas, steht in der Spalte
-„Behebung“, was zu tun ist (Doppelklick kopiert den Befehl).
-
-Zum Ausprobieren: Hilfe → „Beispielprojekt öffnen (90°-Rohrbogen)“,
-dann „Netz erzeugen“ und „Berechnung starten“.
 
 
 TIPPS
 -----
 - Projekte in einem Ordner OHNE Leerzeichen anlegen, z. B. der Vorschlag
   C:\Users\<Name>\CFD_Studio_Projekte oder C:\CFD\Projekte.
-- Mehr Arbeitsspeicher für große Modelle: In der Datei
+- Nur bei WSL2, mehr Arbeitsspeicher für große Modelle: In der Datei
   C:\Users\<Name>\.wslconfig (mit dem Editor anlegen) eintragen:
 
       [wsl2]
@@ -98,8 +108,9 @@ HÄUFIGE FEHLER
 - „HCS_E_HYPERV_NOT_INSTALLED“ oder „Virtual Machine Platform“:
   Virtualisierung im BIOS einschalten (Intel: „VT-x“ bzw. „Intel
   Virtualization Technology“, AMD: „SVM Mode“).
-- „Ungültiger Verteilungsname“: siehe Schritt 2 (--web-download).
-- „OpenFOAM nicht gefunden“: Schritt 3 wiederholen, dann
+- „Ungültiger Verteilungsname“: siehe WSL2 A (--web-download).
+- „OpenFOAM nicht gefunden“: Startmenü „CFD Studio – OpenFOAM für
+  Windows einrichten“ (bei WSL2: Schritt B wiederholen), dann
   Systemprüfung.
 - Abbruch beim Vernetzen großer Modelle: zu wenig Speicher für WSL, siehe
   Tipps (.wslconfig).

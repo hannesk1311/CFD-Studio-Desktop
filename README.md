@@ -47,11 +47,11 @@ einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot
 **Windows 10/11 (64 Bit):**
 
 1. Unter [Releases](https://github.com/hannesk1311/cfd-studio-desktop/releases/latest) die
-   `CFD_Studio_Setup_….exe` laden und starten. Python ist eingebaut, Administratorrechte sind nicht nötig. Die Datei
-   ist nicht signiert, Windows zeigt deshalb eine Warnung.
-2. Zum Rechnen OpenFOAM einrichten, entweder in WSL2 oder direkt unter Windows (ohne Festigkeitsrechnung):
-   [Schritt-für-Schritt-Anleitung](cfd_studio/docs/installation_windows.md). Beide Wege brauchen einmalig
-   Administratorrechte.
+   `CFD_Studio_Setup_….exe` laden und starten. Python ist eingebaut, und das Setup lädt OpenFOAM für Windows gleich
+   mit. Administratorrechte sind nicht nötig. Die Datei ist nicht signiert, Windows zeigt deshalb eine Warnung.
+2. Nur für Festigkeitsrechnungen (CalculiX) zusätzlich WSL2 einrichten:
+   [Schritt-für-Schritt-Anleitung](cfd_studio/docs/installation_windows.md). Dafür sind einmalig Administratorrechte
+   nötig.
 3. In CFD Studio unter **Extras → Systemprüfung** kontrollieren, ob alles da ist.
 
 **Aus dem Quellcode (Windows oder Linux, Python 3.12 oder neuer):**

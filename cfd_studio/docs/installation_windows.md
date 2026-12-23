@@ -1,18 +1,24 @@
 # CFD Studio unter Windows einrichten
 
-Diese Anleitung setzt keine Programmiererfahrung voraus. Sie besteht aus zwei
-Teilen: **A** startet die Oberfläche, **B** ermöglicht das Rechnen.
+Diese Anleitung setzt keine Programmiererfahrung voraus. **Mit der Setup.exe
+genügt Teil A**, sie richtet OpenFOAM gleich mit ein. Teil B (WSL2) ist nur für
+die Festigkeitsrechnung nötig oder wenn du lieber unter Linux rechnest.
 
 ## A – Oberfläche installieren
 
-### Empfohlen: Setup.exe (etwa 5 Minuten)
+### Empfohlen: Setup.exe (etwa 10 Minuten)
 
 1. Auf GitHub die [neueste Version](https://github.com/hannesk1311/cfd-studio-desktop/releases/latest)
    öffnen und unter **Assets** die `CFD_Studio_Setup_….exe` laden.
 2. Die Setup.exe starten. Administratorrechte sind nicht nötig. Windows
    kann vor einem „unbekannten Herausgeber“ warnen: *Weitere
    Informationen → Trotzdem ausführen*.
-3. Fertig: CFD Studio steht im Startmenü und auf Wunsch auf dem Desktop.
+3. Das Häkchen bei **„OpenFOAM für Windows mit einrichten“** stehen lassen. Das
+   Setup lädt den Rechenkern dann von openfoam.com (rund 200 MB) und richtet ihn
+   samt Microsoft MPI ein, ebenfalls ohne Administratorrechte. Mit der Auswahl
+   gelten auch die Lizenzbedingungen von Microsoft für MPI. Hat das nicht
+   geklappt: Startmenü → „CFD Studio – OpenFOAM für Windows einrichten“.
+4. Fertig: CFD Studio steht im Startmenü und auf Wunsch auf dem Desktop.
    Python ist eingebaut, eine eigene Python-Installation ist nicht nötig.
    Projektdateien lassen sich per Doppelklick öffnen.
 
@@ -34,9 +40,10 @@ Deinstallieren geht wie bei jedem Programm unter *Einstellungen → Apps*.
    der Doppelklick.
 
 Die Oberfläche funktioniert jetzt: STEP importieren, Flächen zuordnen,
-Einstellungen vornehmen. Zum Vernetzen und Rechnen fehlt noch Teil B.
+Einstellungen vornehmen. Zum Vernetzen und Rechnen fehlt noch Teil C (ohne
+WSL2) oder Teil B (mit WSL2).
 
-## B – Rechnen ermöglichen: WSL2 und OpenFOAM (etwa 30 Minuten)
+## B – Bei Bedarf: WSL2 und OpenFOAM (etwa 30 Minuten)
 
 OpenFOAM läuft unter Linux. Windows bringt dafür ein eingebautes Linux mit
 (WSL2). Es geht auch ohne WSL2, siehe Teil C.
@@ -64,24 +71,20 @@ OpenFOAM läuft unter Linux. Windows bringt dafür ein eingebautes Linux mit
    sollten grün sein. Fehlt etwas, steht in der Spalte „Behebung“ der Befehl;
    Doppelklick kopiert ihn.
 
-## C – Alternative ohne WSL2: OpenFOAM direkt unter Windows
+## C – OpenFOAM direkt unter Windows, ohne Setup.exe
 
-Für PCs, auf denen WSL2 nicht erlaubt oder nicht möglich ist. Beide Wege
-lassen sich nebeneinander einrichten und jederzeit umschalten.
+Die Setup.exe erledigt das von selbst. Bei der ZIP-Variante oder aus dem
+Quellcode im Programmordner eingeben:
 
-1. **OpenFOAM laden:** Auf [openfoam.com](https://www.openfoam.com) das
-   Windows-Paket (MinGW, geprüft mit v2606, etwa 200 MB) laden und
-   installieren. Der Zielordner darf **keine Leerzeichen** enthalten,
-   z. B. `C:\CFD-Studio-OpenFOAM`.
-2. **Microsoft MPI:** Das Paket bringt `msmpisetup.exe` mit (Ordner
-   `thirdParty`). Diese Installation braucht einmal Administratorrechte.
-   Ohne sie startet kein OpenFOAM-Programm, auch nicht auf einem Kern.
-3. **Umschalten:** In CFD Studio *Extras → Einstellungen →
-   Berechnungssystem* „Windows direkt (ohne WSL)“ wählen und den Ordner
-   angeben, falls er nicht gefunden wird.
-4. **Prüfen:** *Extras → Systemprüfung*.
+    python -m cfd_studio.tools.openfoam_windows
 
-Die Einstellung „Automatisch“ nimmt WSL2, wenn dort ein Linux eingerichtet
+Das lädt das Windows-Paket (v2606) von openfoam.com, prüft es und legt es nach
+`%LOCALAPPDATA%\CFD-Studio-OpenFOAM` bzw. `C:\CFD-Studio-OpenFOAM`, wenn der
+Benutzername ein Leerzeichen oder Umlaute enthält. Danach *Extras →
+Systemprüfung* öffnen.
+
+Umschalten zwischen beiden Wegen: *Extras → Einstellungen →
+Berechnungssystem*. Die Einstellung „Automatisch“ nimmt WSL2, wenn dort ein Linux eingerichtet
 ist, sonst OpenFOAM direkt unter Windows. Projekte sind zwischen beiden
 Wegen austauschbar.
 

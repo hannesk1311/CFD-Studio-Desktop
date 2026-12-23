@@ -56,6 +56,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows-Prüfung fehlgeschlagen" }
           & "$app\python\python.exe" -m pytest -q -p no:cacheprovider "$app\cfd_studio\tests\test_cht_templates.py" "$app\cfd_studio\tests\test_variable_density.py" "$app\cfd_studio\tests\test_updater.py" "$app\cfd_studio\tests\test_help.py"
           if ($LASTEXITCODE -ne 0) { throw "Kurztests fehlgeschlagen" }
+      - name: Vom Setup eingerichtetes OpenFOAM prüfen und damit rechnen (Netz, eigener Löser, OpenFOAM)
+        shell: pwsh
+        run: |
+          $py = Join-Path $env:LOCALAPPDATA "Programs\CFD Studio\python\python.exe"
+          $env:PYTHONIOENCODING = "utf-8"
+          @'
+          import sys, tempfile
+          from pathlib import Path
+          from cfd_studio.app.config import AppSettings, create_backend
+          from cfd_studio.core.selftest import report_text, run_selftest
+          from cfd_studio.core.system_check import check_openfoam
+          from cfd_studio.solver.openfoam_manager import CaseRunner
+
+          if __name__ == "__main__":
+              settings = AppSettings(backend="windows")
+              items = check_openfoam(settings)
+              for i in items:
+                  print(i.ok, i.name, i.detail)
+              assert all(i.ok or i.optional for i in items)
+              steps = run_selftest(CaseRunner(create_backend(settings)), Path(tempfile.mkdtemp(dir="C:/")), 2)
+              print(report_text(steps))
+              sys.exit(0 if len(steps) == 4 and all(s.ok for s in steps) else 1)
+          '@ | Set-Content -Encoding utf8 probe.py
+          & $py probe.py
+          if ($LASTEXITCODE -ne 0) { throw "Rechnung mit OpenFOAM für Windows fehlgeschlagen" }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

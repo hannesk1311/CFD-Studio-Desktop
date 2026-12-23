@@ -20,6 +20,7 @@ Programmordner in `PAKETVERSIONEN.txt`, die mitgelieferten Lizenztexte unter `py
 | Matplotlib | Matplotlib License (PSF-basiert) | https://matplotlib.org |
 | ReportLab | BSD | https://www.reportlab.com |
 | PyAMG, openpyxl, pytest | MIT | https://pypi.org |
+| py7zr | LGPL-2.1-or-later | https://github.com/miurahr/py7zr |
 | Cantera | BSD-3-Clause | https://cantera.org |
 | ImageIO, imageio-ffmpeg | BSD-2-Clause; imageio-ffmpeg liefert das Programm FFmpeg (GPL) mit | https://ffmpeg.org |
 
@@ -29,8 +30,10 @@ Gesamtprogramm gilt dann zusätzlich die AGPL-Anforderung zur Nutzung über ein 
 
 ## Getrennt installiert
 
-OpenFOAM (GPL-3.0-or-later) und CalculiX (GPL-2.0-or-later) installiert der Nutzer selbst in WSL2, OpenFOAM wahlweise direkt unter Windows. CFD Studio startet sie
-als eigene Programme.
+OpenFOAM für Windows (GPL-3.0-or-later) und Microsoft MPI (Lizenzbedingungen von Microsoft) sind nicht in der
+Setup.exe enthalten. Das Setup lädt beide auf Wunsch als ein Paket von https://www.openfoam.com auf den PC des Nutzers;
+die Lizenztexte liegen danach in dessen OpenFOAM-Ordner. OpenFOAM und CalculiX (GPL-2.0-or-later) für WSL2 installiert
+der Nutzer selbst. CFD Studio startet sie als eigene Programme.
 
 ## Daten
 
