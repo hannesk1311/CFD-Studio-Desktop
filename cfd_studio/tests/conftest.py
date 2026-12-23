@@ -1,0 +1,29 @@
+"""Gemeinsame Einstellungen der Tests."""
+
+import sys
+
+import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _qt_geordnet_beenden():
+    """Baut Qt am Ende geordnet ab.
+
+    Bleibt das dem Beenden von Python überlassen, stürzt der Prozess nach den Tests ab (Bus error,
+    Segmentation fault) und meldet einen Fehler, obwohl alle Tests bestanden sind.
+    """
+    yield
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    app = widgets.QApplication.instance() if widgets else None
+    if app is None:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+    import shiboken6
+
+    # Menüs zählen auch zu den obersten Fenstern. Sie gehören aber ihrem Eltern-Widget: Einzeln gelöscht,
+    # greift z. B. eine QToolBar danach auf ihr verschwundenes Überlaufmenü zu und der Prozess stürzt ab.
+    for w in [w for w in app.topLevelWidgets() if w.parent() is None]:
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    shiboken6.delete(app)

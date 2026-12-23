@@ -1,0 +1,40 @@
+# Komponenten Dritter
+
+CFD Studio selbst steht unter GPL-3.0-or-later (siehe [LICENSE](LICENSE)). Die folgenden Komponenten haben eigene
+Lizenzen. Der Quellcode in diesem Repository enthält sie nicht; `pip` lädt sie bei der Installation.
+
+## In der Setup.exe enthalten
+
+Die Setup.exe bringt Python und die Pakete aus `cfd_studio/requirements.txt` mit. Die genauen Versionen stehen im
+Programmordner in `PAKETVERSIONEN.txt`, die mitgelieferten Lizenztexte unter `python\Lib\site-packages\*.dist-info`.
+
+| Komponente | Lizenz (laut Paketangaben) | Quelle |
+|---|---|---|
+| Python | PSF License | https://www.python.org |
+| gmsh | AGPL-3.0-or-later (Version 5) | https://gmsh.info |
+| PySide6 / Qt | LGPL-3.0 oder GPL-2.0/3.0 | https://code.qt.io |
+| VTK | BSD | https://vtk.org |
+| PyVista, pyvistaqt | MIT | https://github.com/pyvista |
+| cadquery-ocp | Apache-2.0; enthält OpenCASCADE (LGPL-2.1 mit Ausnahme) | https://github.com/CadQuery/ocp-build-system |
+| NumPy, SciPy, pandas | BSD und kompatible | https://numpy.org, https://scipy.org, https://pandas.pydata.org |
+| Matplotlib | Matplotlib License (PSF-basiert) | https://matplotlib.org |
+| ReportLab | BSD | https://www.reportlab.com |
+| PyAMG, openpyxl, pytest | MIT | https://pypi.org |
+| Cantera | BSD-3-Clause | https://cantera.org |
+| ImageIO, imageio-ffmpeg | BSD-2-Clause; imageio-ffmpeg liefert das Programm FFmpeg (GPL) mit | https://ffmpeg.org |
+
+**Hinweis zu gmsh:** Nach Abschnitt 13 der GPLv3 darf CFD Studio mit AGPLv3-Code verbunden werden. Für das
+Gesamtprogramm gilt dann zusätzlich die AGPL-Anforderung zur Nutzung über ein Netzwerk: Wer eine veränderte Fassung
+über ein Netzwerk anbietet, muss den Nutzern den Quellcode zugänglich machen.
+
+## Getrennt installiert
+
+OpenFOAM (GPL-3.0-or-later) und CalculiX (GPL-2.0-or-later) installiert der Nutzer selbst in WSL2. CFD Studio startet sie
+als eigene Programme.
+
+## Daten
+
+- `cfd_studio/core/fluid_tables.json`: berechnet mit CoolProp 8.1.0 (MIT, https://coolprop.org) und Cantera
+- `cfd_studio/core/solid_tables.json`, `gasket_tables.json`: einzelne Kennwerte, Quelle je Eintrag im Feld `source`.
+  Produktnamen gehören den jeweiligen Herstellern. Die Werte sind teils geschätzt; maßgeblich ist das Datenblatt des
+  Herstellers.

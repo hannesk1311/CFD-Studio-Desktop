@@ -1,0 +1,9 @@
+build/
+installer/Output/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+api_projekte/
+graphify-out/
+validation_runs/

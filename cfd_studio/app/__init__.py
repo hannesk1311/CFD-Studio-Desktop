@@ -1,0 +1,1 @@
+"""CFD Studio – Anwendungspaket."""

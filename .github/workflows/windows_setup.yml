@@ -1,0 +1,74 @@
+# Baut die Windows-Setup.exe von CFD Studio und prüft sie auf zwei Windows-Versionen
+# (Installation, Programmstart, Systemprüfung, Kurztests).
+# Ein Tag „v…“ (z. B. v0.1.0) legt nach bestandenem Test einen Release-Entwurf mit der Setup.exe an.
+name: Windows-Setup
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup.exe bauen
+        shell: pwsh
+        run: ./installer/build_setup.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CFD_Studio_Setup
+          path: installer/Output/*
+          retention-days: 30
+
+  install-test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022: Kern wie Windows 10 (21H2), windows-2025: Kern wie Windows 11 (24H2)
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CFD_Studio_Setup
+          path: setup
+      - name: Setup still installieren, Programm und Systemprüfung starten, Kurztests
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem setup/*.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $app = Join-Path $env:LOCALAPPDATA "Programs\CFD Studio"
+          foreach ($f in "python\pythonw.exe", "ANLEITUNG.txt", "KI_Hilfe_Prompt.txt") {
+            if (-not (Test-Path (Join-Path $app $f))) { throw "Installation unvollständig: $f fehlt" }
+          }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          & "$app\python\python.exe" -c "import sys; from PySide6.QtWidgets import QApplication; app = QApplication(sys.argv); from cfd_studio.app.config import AppSettings; from cfd_studio.ui.main_window import MainWindow; w = MainWindow(AppSettings()); w.show(); app.processEvents(); print('Hauptfenster ok')"
+          if ($LASTEXITCODE -ne 0) { throw "Programmstart fehlgeschlagen" }
+          & "$app\python\python.exe" -m cfd_studio.core.system_check
+          & "$app\python\python.exe" -c "from cfd_studio.core.system_check import check_windows; i = check_windows()[0]; print(i.name, i.ok, i.detail); assert i.ok"
+          if ($LASTEXITCODE -ne 0) { throw "Windows-Prüfung fehlgeschlagen" }
+          & "$app\python\python.exe" -m pytest -q -p no:cacheprovider "$app\cfd_studio\tests\test_cht_templates.py" "$app\cfd_studio\tests\test_variable_density.py" "$app\cfd_studio\tests\test_updater.py" "$app\cfd_studio\tests\test_help.py"
+          if ($LASTEXITCODE -ne 0) { throw "Kurztests fehlgeschlagen" }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: install-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CFD_Studio_Setup
+          path: setup
+      - name: Release-Entwurf mit Setup.exe anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" setup/* --repo "$GITHUB_REPOSITORY" --title "CFD Studio $GITHUB_REF_NAME" --generate-notes --draft

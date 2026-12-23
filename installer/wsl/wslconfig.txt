@@ -1,0 +1,5 @@
+# WSL2-Einstellungen fuer CFD Studio
+# Diese Datei gehoert nach C:\Users\<Name>\.wslconfig (Dateiname genau ".wslconfig")
+# memory: etwa 75 % des eingebauten Arbeitsspeichers (32 GB RAM -> 24GB, 16 GB RAM -> 12GB, 64 GB RAM -> 48GB)
+[wsl2]
+memory=24GB

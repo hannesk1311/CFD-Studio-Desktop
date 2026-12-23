@@ -1,0 +1,122 @@
+﻿CFD STUDIO – INSTALLATIONSANLEITUNG
+===================================
+
+Diese Anleitung gibt es auch nach der Installation im Startmenü
+(„CFD Studio – Anleitung“) und im Programm unter Hilfe (F1).
+
+
+VORAUSSETZUNGEN
+---------------
+- Windows 11 oder Windows 10 (64-Bit, mindestens Version 2004,
+  besser 22H2). Die Version steht unter Start → Einstellungen →
+  System → Info.
+- Ein PC mit Intel- oder AMD-Prozessor (keine ARM-Geräte).
+- Virtualisierung im BIOS/UEFI eingeschaltet (für WSL2). Das ist bei den
+  meisten PCs schon so.
+- Arbeitsspeicher: 8 GB reichen für kleine Modelle, für Wärmetauscher
+  16 GB oder mehr.
+- Etwa 2 GB Platz für CFD Studio, 3 GB für Ubuntu mit OpenFOAM.
+
+
+SCHRITT 1 – CFD STUDIO INSTALLIEREN (ca. 5 Minuten)
+---------------------------------------------------
+1. Die Datei CFD_Studio_Setup_....exe doppelt anklicken.
+2. Erscheint „Der Computer wurde durch Windows geschützt“:
+   „Weitere Informationen“ → „Trotzdem ausführen“.
+   (Die Datei ist nicht kostenpflichtig signiert, deshalb diese Warnung.)
+3. Den Schritten folgen. Administratorrechte sind nicht nötig.
+4. Danach steht CFD Studio im Startmenü und auf Wunsch auf dem Desktop.
+
+Ab hier lässt sich das Programm schon bedienen: Geometrie importieren,
+Einstellungen vornehmen. Zum Vernetzen und Rechnen fehlt noch OpenFOAM
+(Schritt 2 und 3).
+
+
+SCHRITT 2 – LINUX-TEIL (WSL2 MIT UBUNTU) EINRICHTEN (ca. 15 Minuten)
+--------------------------------------------------------------------
+1. Start-Taste, „PowerShell“ eintippen, Rechtsklick auf
+   „Windows PowerShell“ → „Als Administrator ausführen“.
+2. Eintippen und Enter drücken:
+
+       wsl --install -d Ubuntu-24.04
+
+   Kommt die Meldung „Ungültiger Verteilungsname“ (älteres Windows 10),
+   stattdessen:
+
+       wsl --update
+       wsl --install -d Ubuntu --web-download
+
+3. Den PC neu starten.
+4. Danach öffnet sich das Ubuntu-Fenster von selbst. Falls nicht: im
+   Startmenü „Ubuntu“ öffnen. Einen Benutzernamen (klein, ohne
+   Leerzeichen) und ein Passwort festlegen und merken. Beim Tippen des
+   Passworts erscheinen keine Zeichen, das ist normal.
+
+
+SCHRITT 3 – OPENFOAM INSTALLIEREN (ca. 10 Minuten)
+--------------------------------------------------
+Im Ubuntu-Fenster diese Zeile eintippen (oder kopieren und mit
+Rechtsklick einfügen) und Enter drücken:
+
+    curl -s https://dl.openfoam.com/add-debian-repo.sh | sudo bash && sudo apt-get install -y openfoam2506-default
+
+Ubuntu fragt einmal nach dem Passwort aus Schritt 2. Warten, bis die
+Eingabezeile wieder erscheint.
+
+
+SCHRITT 4 – PRÜFEN
+------------------
+CFD Studio starten → Menü „Extras“ → „Systemprüfung“.
+Alle Zeilen sollten grün sein. Fehlt etwas, steht in der Spalte
+„Behebung“, was zu tun ist (Doppelklick kopiert den Befehl).
+
+Zum Ausprobieren: Hilfe → „Beispielprojekt öffnen (90°-Rohrbogen)“,
+dann „Netz erzeugen“ und „Berechnung starten“.
+
+
+TIPPS
+-----
+- Projekte in einem Ordner OHNE Leerzeichen anlegen, z. B. der Vorschlag
+  C:\Users\<Name>\CFD_Studio_Projekte oder C:\CFD\Projekte.
+- Mehr Arbeitsspeicher für große Modelle: In der Datei
+  C:\Users\<Name>\.wslconfig (mit dem Editor anlegen) eintragen:
+
+      [wsl2]
+      memory=24GB
+
+  (etwa 75 % des eingebauten Speichers), dann in der PowerShell
+  „wsl --shutdown“ ausführen.
+- Bleibt die 3D-Ansicht leer: Extras → Einstellungen → 3D-Ansicht „Bild“.
+- Startet das Programm nicht: im Startmenü „CFD Studio (mit
+  Meldungsfenster)“ starten. Dort steht die Fehlermeldung.
+- Updates: Hilfe → „Nach Updates suchen …“, oder die neueste Setup.exe
+  über die alte installieren. Projekte bleiben erhalten.
+
+
+HÄUFIGE FEHLER
+--------------
+- „HCS_E_HYPERV_NOT_INSTALLED“ oder „Virtual Machine Platform“:
+  Virtualisierung im BIOS einschalten (Intel: „VT-x“ bzw. „Intel
+  Virtualization Technology“, AMD: „SVM Mode“).
+- „Ungültiger Verteilungsname“: siehe Schritt 2 (--web-download).
+- „OpenFOAM nicht gefunden“: Schritt 3 wiederholen, dann
+  Systemprüfung.
+- Abbruch beim Vernetzen großer Modelle: zu wenig Speicher für WSL, siehe
+  Tipps (.wslconfig).
+
+
+WENN ES TROTZDEM NICHT KLAPPT – KI FRAGEN
+-----------------------------------------
+Eine KI wie ChatGPT, Claude oder Copilot kann Schritt für Schritt
+weiterhelfen:
+
+- Startet CFD Studio: Hilfe → „KI-Hilfe: Frage vorbereiten …“. Das
+  Programm trägt Windows-Version, Systemprüfung und Fehlermeldungen
+  selbst ein. Persönliche Angaben werden entfernt. „In Zwischenablage
+  kopieren“, dann in der KI mit Strg+V einfügen.
+- Startet CFD Studio nicht: die Datei „KI_Hilfe_Prompt.txt“ (neben der
+  Setup.exe und im Startmenü) öffnen, die Stellen in Klammern ausfüllen,
+  alles kopieren und in die KI einfügen.
+
+Bei Fehlern bitte auch an den Entwickler schicken: ein Bild der Meldung,
+den Text aus dem Reiter „Protokoll“ und den Namen des Laufs.

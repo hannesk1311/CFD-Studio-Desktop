@@ -1,0 +1,422 @@
+{
+ "gasket_fz_press_260": {
+  "name": "Frenzelit novapress 260",
+  "density": 1700,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_press_850": {
+  "name": "Frenzelit novapress 850",
+  "density": 1350,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_press_880": {
+  "name": "Frenzelit novapress 880",
+  "density": 1300,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_press_basic": {
+  "name": "Frenzelit novapress BASIC",
+  "density": 1700,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_press_multi": {
+  "name": "Frenzelit novapress MULTI II",
+  "density": 1600,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_press_universal": {
+  "name": "Frenzelit novapress UNIVERSAL",
+  "density": 1800,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_tec_xp": {
+  "name": "Frenzelit novatec PREMIUM XP",
+  "density": 1740,
+  "table": [
+   [
+    20,
+    0.42,
+    1000
+   ],
+   [
+    200,
+    0.42,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie KLINGERSIL C-4400 (Faserstoff), c_p geschätzt"
+ },
+ "gasket_fz_phit_400": {
+  "name": "Frenzelit novaphit 400",
+  "density": 1200,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_m": {
+  "name": "Frenzelit novaphit M",
+  "density": 1000,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_mst": {
+  "name": "Frenzelit novaphit MST",
+  "density": 1300,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_sstc": {
+  "name": "Frenzelit novaphit SSTC",
+  "density": 1350,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_sstc_tal": {
+  "name": "Frenzelit novaphit SSTC TA-L",
+  "density": 1370,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_trd401": {
+  "name": "Frenzelit novaphit SSTC TRD401",
+  "density": 1350,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_phit_vs": {
+  "name": "Frenzelit novaphit VS",
+  "density": 1250,
+  "table": [
+   [
+    26.85,
+    5.0,
+    709
+   ],
+   [
+    126.85,
+    5.0,
+    992
+   ],
+   [
+    326.85,
+    5.0,
+    1406
+   ],
+   [
+    526.85,
+    5.0,
+    1650
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt wie flexibler Graphit (SGL, senkrecht zur Fläche), c_p für Graphit (Incropera)"
+ },
+ "gasket_fz_flon_100": {
+  "name": "Frenzelit novaflon 100",
+  "density": 1500,
+  "table": [
+   [
+    20,
+    0.25,
+    1000
+   ],
+   [
+    200,
+    0.25,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt für PTFE, c_p geschätzt"
+ },
+ "gasket_fz_flon_200": {
+  "name": "Frenzelit novaflon 200",
+  "density": 2900,
+  "table": [
+   [
+    20,
+    0.25,
+    1000
+   ],
+   [
+    200,
+    0.25,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt für PTFE, c_p geschätzt"
+ },
+ "gasket_fz_flon_300": {
+  "name": "Frenzelit novaflon 300",
+  "density": 2100,
+  "table": [
+   [
+    20,
+    0.25,
+    1000
+   ],
+   [
+    200,
+    0.25,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt für PTFE, c_p geschätzt"
+ },
+ "gasket_fz_flon_500": {
+  "name": "Frenzelit novaflon 500",
+  "density": 900,
+  "table": [
+   [
+    20,
+    0.25,
+    1000
+   ],
+   [
+    200,
+    0.25,
+    1000
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ geschätzt für PTFE, c_p geschätzt"
+ },
+ "gasket_fz_mica_200": {
+  "name": "Frenzelit novamica 200",
+  "density": 1800,
+  "table": [
+   [
+    20,
+    0.07,
+    880
+   ],
+   [
+    500,
+    0.07,
+    1050
+   ],
+   [
+    1000,
+    0.07,
+    1150
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ laut Datenblatt (23 °C, senkrecht), als konstant angesetzt; c_p geschätzt"
+ },
+ "gasket_fz_mica_thermex": {
+  "name": "Frenzelit novamica THERMEX",
+  "density": 1800,
+  "table": [
+   [
+    20,
+    0.09,
+    880
+   ],
+   [
+    500,
+    0.09,
+    1050
+   ],
+   [
+    1000,
+    0.09,
+    1150
+   ]
+  ],
+  "source": "Frenzelit-Datenblatt: Dichte bei 2 mm; λ laut Datenblatt (23 °C, senkrecht), als konstant angesetzt; c_p geschätzt"
+ }
+}

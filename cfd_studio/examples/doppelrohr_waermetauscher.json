@@ -1,0 +1,83 @@
+{
+ "symmetry": "x-",
+ "setup": {
+  "fluids": [
+   {
+    "key": "fluid2",
+    "name": "abgas",
+    "kind": "gas",
+    "inlet": "DECKEL_ABGAS_EIN",
+    "outlet": "DECKEL_ABGAS_AUS",
+    "flow_kind": "mass_flow",
+    "flow_value": 0.002,
+    "t_inlet": 300.0,
+    "p_outlet": 101325.0,
+    "t_mean": null,
+    "density": 998.0,
+    "viscosity": 0.001,
+    "cp": 4180.0,
+    "conductivity": 0.6,
+    "molar_mass": 28.96,
+    "inlet_area": 0.00015707963267948968
+   },
+   {
+    "key": "fluid1",
+    "name": "wasser",
+    "kind": "liquid",
+    "inlet": "DECKEL_WASSER_EIN",
+    "outlet": "DECKEL_WASSER_AUS",
+    "flow_kind": "volume_flow",
+    "flow_value": 9.999999999999999e-05,
+    "t_inlet": 60.0,
+    "p_outlet": 300000.0,
+    "t_mean": null,
+    "density": 983.0,
+    "viscosity": 0.00047,
+    "cp": 4185.0,
+    "conductivity": 0.65,
+    "molar_mass": 28.96,
+    "inlet_area": 4.247433267653393e-05
+   }
+  ],
+  "solids": [
+   {
+    "name": "fest_steel",
+    "material": "steel",
+    "bodies": [
+     "body1",
+     "body2"
+    ],
+    "conductivity": null,
+    "density": null,
+    "cp": null
+   }
+  ],
+  "cell_size": 0.002,
+  "surface_level": 1,
+  "fluid_level": null,
+  "iterations": 3000,
+  "n_processes": 4,
+  "axial_stretch": 4.0,
+  "walls": [
+   {
+    "name": "Mantel gedämmt",
+    "targets": [
+     "body1__aussen",
+     "body2__aussen"
+    ],
+    "kind": "convection",
+    "temperature": 20.0,
+    "heat_flux": 0.0,
+    "heat_flow": 0.0,
+    "htc": 10.0,
+    "natural": true,
+    "length": 0.1,
+    "ambient": 20.0,
+    "emissivity": 0.9,
+    "ins_thickness": 0.03,
+    "ins_conductivity": 0.04,
+    "contact_resistance": 0.0
+   }
+  ]
+ }
+}
