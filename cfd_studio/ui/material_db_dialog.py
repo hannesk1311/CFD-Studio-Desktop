@@ -7,6 +7,8 @@ mit „Speichern“ in ``werkstoffe.json`` im Benutzerprofil.
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
@@ -44,6 +46,17 @@ def _water_and_air():
         yield key, mdb.FluidMaterial(name, kind, ref.density, ref.dynamic_viscosity, ref.cp, ref.conductivity, molar,
                                      f"Tabelle {temps[0]} … {temps[-1]} °C", table=rows,
                                      source="Kell, Sutherland, VDI-Wärmeatlas (gerundet)")
+
+
+def _number(text: str) -> float:
+    """Zahl aus einem Feld (Komma oder Punkt); „nan“, „inf“ und Text werden abgelehnt."""
+    try:
+        v = float(text.replace(",", "."))
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v):
+        raise ValueError(f"„{text}“ ist keine Zahl.")
+    return v
 
 
 class MaterialDbDialog(QDialog):
@@ -281,10 +294,13 @@ class MaterialDbDialog(QDialog):
             setattr(m, attr, text or getattr(m, attr))
             return
         try:
-            v = float(text.replace(",", ".")) / factor if text else None
-        except ValueError:
+            v = _number(text) / factor if text else None
+        except ValueError as exc:
             v = getattr(m, attr)
-            QMessageBox.warning(self, "CFD Studio", f"„{text}“ ist keine Zahl.")
+            QMessageBox.warning(self, "CFD Studio", str(exc))
+        if v is not None and attr == "t_max" and v <= -273.15:
+            QMessageBox.warning(self, "CFD Studio", "Die Einsatzgrenze liegt unter dem absoluten Nullpunkt.")
+            v = getattr(m, attr)
         if v is not None and v <= 0 and attr != "t_max":
             QMessageBox.warning(self, "CFD Studio", "Stoffwerte müssen positiv sein.")
             v = getattr(m, attr)
@@ -309,14 +325,14 @@ class MaterialDbDialog(QDialog):
     def add(self, kind: str, template=None) -> str:
         if kind == "solid":
             m = template or mdb.SolidMaterial("Neuer Werkstoff", 50.0, 7800.0, 500.0, 300.0)
-            key = mdb.user_key(m.name, self.db.solids)
+            key = mdb.new_key(m.name, self.db.solids)
             self.db.solids[key] = m
         else:
             # auch ein neues Fluid ist temperaturabhängig: Startwerte (wie Wasser) zum Überschreiben
             m = template or mdb.FluidMaterial("Neues Fluid", density=998.2, viscosity=1.0e-3, cp=4182.0,
                                               conductivity=0.598, table=[[20.0, 998.2, 4182.0, 0.598, 1.0e-3],
                                                                          [80.0, 971.8, 4197.0, 0.670, 3.54e-4]])
-            key = mdb.user_key(m.name, self.db.fluids)
+            key = mdb.new_key(m.name, self.db.fluids)
             self.db.fluids[key] = m
         self._fill()
         table = self.solid_table if kind == "solid" else self.fluid_table
@@ -479,7 +495,7 @@ class FluidTableDialog(QDialog):
             for c in range(len(self.HEAD)):
                 it = self.table.item(r, c)
                 txt = it.text().strip().replace(",", ".") if it else ""
-                vals.append(float(txt) / self.SCALE[c] if txt else float("nan"))
+                vals.append(_number(txt) / self.SCALE[c] if txt else float("nan"))
             rows.append(vals)
         return self._clean(rows)
 

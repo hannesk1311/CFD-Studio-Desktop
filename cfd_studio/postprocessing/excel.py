@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-NUMBER = re.compile(r"^\s*-?\d+(?:,\d+)?(?:[eE]-?\d+)?\s*$")
+NUMBER = re.compile(r"^\s*-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?\s*$")
 FORBIDDEN = str.maketrans({c: "-" for c in r"[]:*?/\\"})
 
 
@@ -18,7 +18,7 @@ def available() -> bool:
 
 
 def _value(x):
-    """Reine Zahlen als Zahl (deutsches Komma erlaubt), alles andere als Text."""
+    """Reine Zahlen als Zahl (Komma oder Punkt als Dezimalzeichen), alles andere als Text."""
     if isinstance(x, str) and NUMBER.match(x):
         return float(x.replace(",", "."))
     return x

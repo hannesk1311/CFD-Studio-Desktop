@@ -45,7 +45,7 @@ def test_planes_are_named_like_in_flow(app):
 
 def test_offset_field_with_slider_below(app):
     ed = editor(cut(orientation="x", position=0.25))
-    assert label(ed, "place") == "Versatz" and ed.place.text() == "25.000 mm"          # Abstand zum Ursprung
+    assert label(ed, "place") == "Versatz" and ed.place.text().replace(",", ".") == "25.000 mm"   # Abstand zum Ursprung (Komma je nach Sprache)
     assert visible(ed, ed.place) and visible(ed, ed._pos_row) and not visible(ed, ed.offset_slider)
     form = ed._form_of[ed.place]
     assert form.getWidgetPosition(ed.place)[0] < form.getWidgetPosition(ed._pos_row)[0]

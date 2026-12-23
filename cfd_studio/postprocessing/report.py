@@ -18,6 +18,7 @@ import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -187,6 +188,12 @@ def _geometry_image(step_file: Path, roles: dict[int, str], settings: SnappySett
 # Bericht
 # --------------------------------------------------------------------------
 
+def _cell_markup(text: str) -> str:
+    """Zelltext für reportlab: eigene Auszeichnungen bleiben, ein „<“ oder „&“ aus Namen wird als Zeichen gesetzt."""
+    text = re.sub(r"&(?!\w+;|#\d+;)", "&amp;", text)
+    return re.sub(r"<(?!/?(?:b|i|sub|super|sup)>|font [^<>]*>|/font>|br ?/?>)", "&lt;", text)
+
+
 def _kit():
     """Schrift, Absatzstile sowie Tabellen- und Bildbaustein (für alle Berichte)."""
     font, bold = _register_font()
@@ -201,7 +208,7 @@ def _kit():
     def table(rows, widths, header=True):
         from cfd_studio.core.units import convert_text
 
-        data = [[Paragraph(convert_text(str(c)), cell) for c in r] for r in rows]
+        data = [[Paragraph(_cell_markup(convert_text(str(c))), cell) for c in r] for r in rows]
         t = Table(data, colWidths=widths, hAlign="LEFT")
         style = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#b8c2cc")),
                  ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -264,7 +271,7 @@ def build_report(case_dir: Path, out_pdf: Path, project_name: str = "", with_ima
     story = []
 
     # ----------------------------------------------------------- Kopf
-    story.append(Paragraph(f"Strömungsberechnung – {project_name or run_name}", h1))
+    story.append(Paragraph(f"Strömungsberechnung – {escape(project_name or run_name)}", h1))
     story.append(Paragraph(
         f"Lauf {run_name} · erstellt {datetime.now():%d.%m.%Y %H:%M} · {APP} "
         f"{meta.get('generator_version', '')} · OpenFOAM ({meta.get('dialect', '').upper()})", small))
@@ -490,7 +497,7 @@ def build_series_report(series_dir: Path, out_pdf: Path, project_name: str = "")
     flow = meta.get("flow", {})
     fluid = flow.get("fluid", {})
     kind = "Anlagenkennlinie" if curve else "Netzstudie"
-    story = [Paragraph(f"{kind} – {project_name or name}", h1),
+    story = [Paragraph(f"{kind} – {escape(project_name or name)}", h1),
              Paragraph(f"{name} · erstellt {datetime.now():%d.%m.%Y %H:%M} · {APP}", small), Spacer(1, 6)]
 
     story.append(Paragraph("1  Fall", h2))
@@ -617,13 +624,13 @@ def _template_head(template, kit_small, kit_body) -> list:
         height = 14 * mm
         cells[0] = Image(template.logo, width=height * w / h, height=height)
     name_style = ParagraphStyle("firma", parent=kit_body, fontSize=11, alignment=2)
-    cells.append(Paragraph(f"<b>{template.company}</b>" if template.company else "", name_style))
+    cells.append(Paragraph(f"<b>{escape(template.company)}</b>" if template.company else "", name_style))
     head = Table([cells], colWidths=[85 * mm, 87 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 0.6,
                                                                        colors.HexColor(template.accent))]))
     out = [head]
     if template.confidential:
-        out.append(Paragraph(f"<font color='#b3261e'><b>{template.confidential}</b></font>", kit_small))
+        out.append(Paragraph(f"<font color='#b3261e'><b>{escape(template.confidential)}</b></font>", kit_small))
     out.append(Spacer(1, 4))
     return out
 
@@ -667,9 +674,9 @@ def build_cht_report(run_dir: Path, out_pdf: Path, project_name: str = "", symme
         template.validate()
         h2 = ParagraphStyle("h2", parent=h2, textColor=colors.HexColor(template.accent))
     title = (template.title if template is not None and template.title else "Wärmetauscher-Berechnung")
-    by = f" · Bearbeiter {template.author}" if template is not None and template.author else ""
+    by = f" · Bearbeiter {escape(template.author)}" if template is not None and template.author else ""
     story = _template_head(template, small, body) + [
-             Paragraph(f"{title} – {project_name or run_dir.name}", h1),
+             Paragraph(f"{escape(title)} – {escape(project_name or run_dir.name)}", h1),
              Paragraph(f"Lauf {run_dir.name} · erstellt {datetime.now():%d.%m.%Y %H:%M}{by} · {APP} · "
                        f"Löser: {s.get('solver') or 'CFD Studio (Strömung OpenFOAM, gekoppelte Energie)'}", small),
              Spacer(1, 6)]
@@ -821,8 +828,6 @@ def build_cht_report(run_dir: Path, out_pdf: Path, project_name: str = "", symme
         story.append(Paragraph("Vom KI-Assistenten auf Basis der obigen Zahlen verfasst; vor Verwendung fachlich "
                                "prüfen. Die Zahlen des Berichts stammen aus der Rechnung, nicht aus diesem Text.",
                                small))
-        from xml.sax.saxutils import escape
-
         for para in [x for x in commentary.strip().split("\n") if x.strip()]:
             story.append(Paragraph(_decimal_comma(escape(para)), body))
     story = _apply_sections(story, template)

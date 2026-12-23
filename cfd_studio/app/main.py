@@ -25,8 +25,13 @@ def main(argv: list[str] | None = None) -> int:
     theme.apply(app)
     from cfd_studio.ui.widgets import DecimalPointFilter
 
-    app._decimal_filter = DecimalPointFilter(app)       # getippter Punkt → Komma (siehe Klasse)
+    app._decimal_filter = DecimalPointFilter(app)       # Punkt und Komma gelten beide (siehe Klasse)
     app.installEventFilter(app._decimal_filter)
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+
+    translator = QTranslator(app)                      # Standardknöpfe und -dialoge auf Deutsch
+    if translator.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(translator)
     from PySide6.QtGui import QIcon
 
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "resources" / "cfd_studio.png")))

@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from shiboken6 import isValid
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QTextDocument
 from PySide6.QtWidgets import (
@@ -237,9 +238,14 @@ _window: HelpWindow | None = None
 def show_help(topic: str | None = None, parent=None) -> HelpWindow:
     """Hilfefenster öffnen (nur eines) und ggf. ein Thema zeigen."""
     global _window
+    if _window is not None and not isValid(_window):
+        _window = None                        # mit dem Dialog, aus dem sie geöffnet war, zerstört
     if _window is None:
         _window = HelpWindow(parent)
         _window.setAttribute(Qt.WA_DeleteOnClose, False)
+    elif parent is not None and _window.parent() is not parent:
+        # aus einem modalen Dialog geöffnet muss die Hilfe zu ihm gehören, sonst lässt sie sich nicht bedienen
+        _window.setParent(parent, _window.windowFlags())
     if topic:
         _window.show_topic(topic)
     _window.show()

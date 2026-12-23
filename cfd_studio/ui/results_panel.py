@@ -638,7 +638,7 @@ class ResultsPanel(QWidget):
     @staticmethod
     def _general_rows(r: GeneralResults, report: ValidationReport) -> list[tuple[str, str]]:
         rows = [
-            ("Reynolds-Zahl (Einlass)", f"{r.reynolds:,.0f}".replace(",", ".")),
+            ("Reynolds-Zahl (Einlass)", f"{r.reynolds:.0f}"),
             ("Bezugsdurchmesser Einlass", f"{r.reference_diameter * 1000:.4g} mm"),
             ("Volumenstrom Einlass", f"{r.flow_rate_inlet * 6e4:.4g} l/min"),
             ("Massenstrom", f"{r.mass_flow:.4g} kg/s"),
@@ -670,7 +670,7 @@ class ResultsPanel(QWidget):
     @staticmethod
     def _pipe_rows(r, report: ValidationReport) -> list[tuple[str, str]]:
         return [
-            ("Reynolds-Zahl", f"{r.reynolds:,.0f}".replace(",", ".")),
+            ("Reynolds-Zahl", f"{r.reynolds:.0f}"),
             ("Volumenstrom Einlass", f"{r.flow_rate_inlet * 6e4:.4g} l/min"),
             ("Massenstrom", f"{r.mass_flow:.4g} kg/s"),
             ("Mittlere Geschwindigkeit", f"{r.mean_velocity:.4g} m/s"),

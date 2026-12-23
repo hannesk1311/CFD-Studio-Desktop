@@ -136,6 +136,7 @@ class FemView:
                   height=0.7, position_x=0.9, position_y=0.15, above_label="darüber")
 
         def draw(p):
+            p.clear()                       # sonst liegen Netze, Titel und Spitzenwerte der alten Ansicht darunter
             p.set_background("white")
             first = True
             shown = []

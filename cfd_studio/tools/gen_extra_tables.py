@@ -80,7 +80,7 @@ def main() -> None:
     data["fluids"]["heating_oil"] = oil("Heizöl EL", 845.0, (20, 5.5), (40, 3.5), 0, 100, 20.0)
     extend_hot_oil(data["fluids"]["thermal_oil"], "TVP1")
     extend_hot_oil(data["fluids"]["silicone_oil"], "S800")
-    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
 
     path = CORE / "solid_tables.json"
     solids = json.loads(path.read_text(encoding="utf-8"))
@@ -128,7 +128,7 @@ def main() -> None:
           (600, 0.192, 840), (640, 0.213, 840)]),
     ):
         solids[key] = {"source": source, "table": [list(r) for r in rows]}
-    path.write_text(json.dumps(solids, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(solids, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

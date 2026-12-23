@@ -179,7 +179,7 @@ class Project:
 
     @classmethod
     def from_dict(cls, data: dict, path: Path | None = None) -> "Project":
-        if data.get("format") != "CFD Studio Project":
+        if not isinstance(data, dict) or data.get("format") != "CFD Studio Project":
             raise ProjectError("Keine CFD-Studio-Projektdatei")
         version = int(data.get("format_version", 0))
         if version > FORMAT_VERSION:

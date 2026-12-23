@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -107,6 +108,12 @@ def user_key(name: str, existing) -> str:
     while key in existing:
         key, i = f"{base}_{i}", i + 1
     return key
+
+
+def new_key(name: str, existing) -> str:
+    """Schlüssel für einen neu angelegten Stoff. Mit Zufallsteil, damit ein Projekt nach Löschen und Neuanlegen
+    (oder auf einem anderen Rechner) nie die Werte eines fremden Stoffs übernimmt."""
+    return user_key(f"{name} {uuid.uuid4().hex[:6]}", existing)
 
 
 def db_path() -> Path:

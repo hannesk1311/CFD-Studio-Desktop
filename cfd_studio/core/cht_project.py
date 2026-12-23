@@ -12,6 +12,7 @@ Ordneraufbau::
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -222,7 +223,9 @@ class ChtProject:
         assert self.path is not None
         self.store_active()
         data = {k: v for k, v in asdict(self).items() if k != "path"}
-        self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+        tmp = self.path.with_name(self.path.name + ".tmp")        # erst ganz schreiben, dann ersetzen
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+        os.replace(tmp, self.path)
         return self.path
 
 
@@ -237,5 +240,7 @@ def create(parent: Path, name: str) -> ChtProject:
 def load(path: Path) -> ChtProject:
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "name" not in data:
+        raise ValueError(f"Die Einstellungsdatei {path.name} ist beschädigt.")
     known = {k: v for k, v in data.items() if k in ChtProject.__dataclass_fields__ and k != "path"}
     return ChtProject(**known, path=path)

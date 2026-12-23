@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QPushButton, QVBoxLayout,
 )
 
+from cfd_studio.core import cht_project as cp
 from cfd_studio.ui import outputs
 
 
@@ -51,7 +52,6 @@ class BatchDialog(QDialog):
             self.list.addItem(str(current))
 
     def add(self) -> None:
-        from cfd_studio.core import cht_project as cp
         from cfd_studio.core import project_manager as pm
 
         files, _ = QFileDialog.getOpenFileNames(self, "Projekte für die Stapelverarbeitung", "",
@@ -130,10 +130,12 @@ class BatchRunner(QObject):
         label = f"{path.parent.name}/{path.name}"
         self._log(f"[{self.index + 1}/{len(self.paths)}] {label}: öffnen und rechnen")
         try:
-            if getattr(self.w, "modified", False):
+            cht = getattr(self.w, "cht", None)
+            if getattr(self.w, "modified", False) or (cht is not None and cht.unsaved()):
                 self.w.save_project()
             self.w.modified = False
-            self.w.open_project(path)
+            if self.w.open_project(path, quiet=True) is False:      # sonst würde das vorige Projekt gerechnet
+                raise RuntimeError("Projekt wurde nicht geöffnet")
             self._t0 = time.time()
             self.w.start_run()
         except Exception as exc:  # noqa: BLE001 – nächstes Projekt trotzdem rechnen
@@ -158,8 +160,11 @@ class BatchRunner(QObject):
             return
         self._phase = "done"
         path = self.paths[self.index]
+        failed = path.name.endswith(cp.SUFFIX) and not _new_result(path, self._t0)
         text = f"fertig nach {(now - self._t0) / 60:.1f} min"
-        if self.reports:
+        if failed:           # Netz oder Rechnung abgebrochen: kein Bericht, sonst zeigte er den alten Lauf
+            text = "nicht gerechnet – Netz oder Rechnung fehlgeschlagen (Protokoll im Projekt ansehen)"
+        if self.reports and not failed:
             try:
                 out = self.w.create_report(outputs.new_path(path.parent, outputs.REPORTS, f"Bericht_{path.stem}", ".pdf"),
                                            open_after=False)
@@ -171,6 +176,22 @@ class BatchRunner(QObject):
         self.results.append((label, text))
         self._log(f"{label}: {text}")
         self._next()
+
+
+def _new_result(path: Path, since: float) -> bool:
+    """Hat das Baugruppen-Projekt seit ``since`` einen Lauf vollständig gerechnet?"""
+    from cfd_studio.core.cht_workflow import RESULT_FILE
+
+    try:
+        project = cp.load(path)
+    except (OSError, ValueError, KeyError):
+        return False
+    for run in project.runs:
+        folder = project.runs_dir() / run
+        result = folder / RESULT_FILE
+        if result.exists() and result.stat().st_mtime >= since - 2.0 and not (folder / "stoerfall.txt").exists():
+            return True
+    return False
 
 
 __all__ = ["BatchDialog", "BatchRunner"]

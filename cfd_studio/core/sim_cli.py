@@ -516,7 +516,7 @@ def report(p, rd: Path, summ: dict):
     from cfd_studio.postprocessing.cht_results import evaluate, result_rows, quality_checks
     half = p.symmetry != "none"
     der = evaluate(rd, summ, symmetry=half)
-    print(f"\nERGEBNIS {rd.name}" + (" (Halbmodell – Leistungen/Massenströme für das ganze Modell)" if half else ""))
+    print(f"\nERGEBNIS {rd.name}" + (" (Halbmodell – Werte je Fluid gelten für die Hälfte)" if half else ""))
     last = None
     for sec, name, val, note in result_rows(summ, der):
         if sec != last:
@@ -661,9 +661,13 @@ def cmd_messwerte(a):
     if not values:
         sys.exit("Fehler: keine Messwerte zugeordnet. Mögliche Größen: " + ", ".join(names)
                  + (". Nicht erkannt: " + ", ".join(unknown) if unknown else ""))
-    p.references = {"label": Path(a.csv).stem, "whole": False, "values": values, **({"tolerances": tol} if tol else {})}
-    p.save()
     half = p.symmetry != "none"
+    whole = a.ganz or bool((p.references or {}).get("whole"))
+    p.references = {"label": Path(a.csv).stem, "whole": whole, "values": values, **({"tolerances": tol} if tol else {})}
+    p.save()
+    if half and not whole:
+        print("Hinweis: Halbmodell – die Messwerte gelten als Werte der Hälfte. Wurde am ganzen Bauteil gemessen, "
+              "mit --ganz aufrufen.")
     rows = validation_rows(summ, p.references, half)
     print(f"\nVALIDIERUNG {run} gegen {Path(a.csv).name}")
     for r in rows:
@@ -724,7 +728,7 @@ def cmd_vergleich(a):
     if len(runs) < 1:
         sys.exit("Noch kein Lauf mit Ergebnis.")
     head, rows = compare_rows(runs)
-    print("LÄUFE IM VERGLEICH" + (" (Halbmodell: Leistungen für das ganze Modell)" if p.symmetry != "none" else ""))
+    print("LÄUFE IM VERGLEICH" + (" (Halbmodell: Leistungen gelten für die gerechnete Hälfte)" if p.symmetry != "none" else ""))
     print(" | ".join(head))
     for r in rows:
         print(" | ".join(r))
@@ -750,7 +754,8 @@ def cmd_bericht(a):
         build_cht_report_docx(p.runs_dir() / run, out, p.name, symmetry=p.symmetry != "none", geometry=geometry(p),
                               commentary=text, template=tpl)
         print(f"BERICHT (Word): {out}")
-        return
+        if not a.pdf:
+            return
     out = Path(a.pdf) if a.pdf else p.path.parent / f"Bericht_{run}.pdf"
     try:
         build_cht_report(p.runs_dir() / run, out, p.name, symmetry=p.symmetry != "none", geometry=geometry(p),
@@ -824,7 +829,8 @@ def fem_table(res: dict, work: Path) -> str:
         lines.append(f"  {v.get('name', b)[:34]:34s} {v['sigma_max']:7.0f} {v['sigma_p95']:7.0f} {v['t_max']:6.0f}  "
                      f"{v['safety']:10.2f}" + ("  (in Schweißzone)" if v.get("safety_in_haz") else ""))
     lines.append("  Spannungen in MPa, T in °C; Sicherheit = Dehngrenze bei örtlicher Temperatur / Spannung (Spitze).")
-    lines.append(f"Bilder: {', '.join(x.name for x in work.glob('*.png'))}")
+    images = sorted((work / "bilder").glob("*.png")) or sorted(work.glob("*.png"))
+    lines.append("Bilder: " + (", ".join(x.relative_to(work).as_posix() for x in images) or "keine"))
     return "\n".join(lines)
 
 
@@ -857,6 +863,7 @@ def main():
     x = sub.add_parser("lastprofil"); x.add_argument("ordner"); x.add_argument("json"); x.add_argument("lauf", nargs="?")
     x.add_argument("--schritte", type=int, default=40)
     x = sub.add_parser("messwerte"); x.add_argument("ordner"); x.add_argument("csv"); x.add_argument("lauf", nargs="?")
+    x.add_argument("--ganz", action="store_true", help="Halbmodell: Messwerte gelten für das ganze Bauteil")
     x = sub.add_parser("ergebnis"); x.add_argument("ordner"); x.add_argument("lauf", nargs="?")
     x = sub.add_parser("zusammenfassung"); x.add_argument("ordner"); x.add_argument("lauf", nargs="?")
     x = sub.add_parser("cad"); x.add_argument("ordner")

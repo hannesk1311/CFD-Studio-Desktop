@@ -290,6 +290,8 @@ class WallBoundaryMixin:
         w = self.walls[row] if 0 <= row < len(self.walls) else None
         found = (wall_messages(self.geo, self.current_setup(), w)
                  if w is not None and w.targets and self.fluid_table.columnCount() else [])
+        if w is not None and not w.targets:
+            found = ["Noch keine Fläche angehakt: Die Bedingung wirkt nicht und wird nicht gespeichert."]
         self.w_problems.setText("\n".join(f"• {m}" for m in found))
         self.w_problems.setVisible(bool(found))
         if self._wall_writing or self._wall_obj is None:

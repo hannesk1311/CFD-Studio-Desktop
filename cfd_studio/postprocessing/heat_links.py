@@ -27,7 +27,7 @@ def heat_links(summary: dict) -> list[tuple[str, str, float]]:
                 raw.append((other, region, q))
     total: dict[tuple[str, str], float] = {}
     for a, b, q in raw:
-        if q != q:          # NaN
+        if q != q or a == b:  # NaN bzw. Grenzfläche innerhalb desselben Bereichs
             continue
         key, sign = ((a, b), 1.0) if a <= b else ((b, a), -1.0)
         total[key] = total.get(key, 0.0) + sign * q

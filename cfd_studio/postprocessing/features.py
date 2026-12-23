@@ -718,9 +718,9 @@ def _draw_paths(plotter, data, p, key, lines, style, bounds, problems, tag, flow
     elif style_name == "lines":
         body, look = crop.clip(lines, box), {"line_width": 2, "lighting": False}
     elif style_name == "bands":
-        body = crop.clip(lines.ribbon(width=width / 2 or data.radius * 0.03), box)     # ``width`` = halbe Breite
+        body = crop.clip(lines.ribbon(width=width / 2 or 2.5 * line_radius(data)), box)  # ``width`` = halbe Breite
     else:
-        body = crop.clip(lines.tube(radius=width / 2 or data.radius * 0.012), box)
+        body = crop.clip(lines.tube(radius=width / 2 or line_radius(data)), box)
     if not body.n_points:
         problems.append("Im Bereichsausschnitt liegen keine Stromlinien")
         return False
@@ -759,6 +759,14 @@ def _draw_paths(plotter, data, p, key, lines, style, bounds, problems, tag, flow
         if actor is not None:
             flows.append((actor, frame))
     return True
+
+
+def line_radius(data) -> float:
+    """Voreingestellter Radius der Bahnen: passend zum Kanal, bei langen dünnen Modellen aber nicht so fein, dass
+    die Linien in der Gesamtansicht verschwinden."""
+    b = np.array(data.internal.bounds).reshape(3, 2)
+    size = float(np.linalg.norm(b[:, 1] - b[:, 0]))
+    return max(data.radius * 0.012, min(size * 0.001, data.radius * 0.15))
 
 
 def trajectory_lines(data, feat, context=None):

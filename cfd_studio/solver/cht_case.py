@@ -105,9 +105,7 @@ def _load_gaskets() -> None:
         SOLID_MATERIALS[key] = (e["name"], e["table"][0][1], e["density"], e["table"][0][2])
         SOLID_TABLES[key] = e["table"]
         SOLID_TABLE_SOURCES[key] = e["source"]
-
-
-_load_gaskets()
+        MAX_SERVICE_TEMPERATURE[key] = (float(e["t_max"]), e["t_note"])
 
 
 def material_label(key: str) -> str:
@@ -140,6 +138,7 @@ MAX_SERVICE_TEMPERATURE: dict[str, tuple[float, str]] = {
     "alloy625": (980.0, "Oxidation (Richtwert)"),
     "gasket_mineral_wool": (640.0, "Anwendungsgrenze laut Datenblatt (ProRox WM 951)"),
 }
+_load_gaskets()                 # ergänzt Werkstoffe, Tabellen und Einsatzgrenzen
 
 # Kontaktwiderstände je Fläche R in m²·K/W (Richtwerte; h_Kontakt = 1/R)
 CONTACT_PRESETS: tuple[tuple[str, float], ...] = (
@@ -631,6 +630,7 @@ class ChtSetup:
     walls: list[ChtWallCondition] = field(default_factory=list)   # Außenflächen; sonst adiabat
     contacts: list[ChtContact] = field(default_factory=list)      # Kontaktwiderstände; sonst ideal verbunden
     heat_sources: dict[str, float] = field(default_factory=dict)  # body<n> → Wärmeleistung W (Halbmodell: Hälfte)
+    excluded_bodies: list[str] = field(default_factory=list)    # body<n> mit „nicht rechnen“
     fixed_temperatures: dict[str, float] = field(default_factory=dict)  # body<n> → feste Temperatur °C (OpenFOAM)
     # poröses Teil → {"curve": [[v m/s, Δp Pa], …], "direction": "x"|"y"|"z"}; ohne Eintrag gilt ``porous``
     porous_media: dict[str, dict] = field(default_factory=dict)
@@ -721,7 +721,7 @@ class ChtSetup:
                 del d[k]
         if not d["equation_goals"]:
             del d["equation_goals"]
-        for k in ("fixed_temperatures", "porous_media", "internal_fans"):
+        for k in ("fixed_temperatures", "porous_media", "internal_fans", "excluded_bodies"):
             if not d[k]:
                 del d[k]
         for f in d["fluids"]:
@@ -1731,7 +1731,13 @@ def external_wall_bc(w: "ChtWallCondition", t_value: float, kappa: str, t_estima
     if w.kind == "adiabatic":
         return _bc(type="zeroGradient")
     if w.kind == "temperature":
-        return _bc(type="fixedValue", value=f"uniform {_fmt(w.temperature + 273.15)}")
+        if w.contact_resistance <= 0:
+            return _bc(type="fixedValue", value=f"uniform {_fmt(w.temperature + 273.15)}")
+        # Temperatur hinter dem Widerstand: sehr großes h, der Widerstand als Schicht mit κ = 1
+        return _bc(type="externalWallHeatFluxTemperature", mode="coefficient",
+                   Ta=f"constant {_fmt(w.temperature + 273.15)}", h="constant 1e+10", kappaMethod=kappa,
+                   thicknessLayers=f"({_fmt(w.contact_resistance)})", kappaLayers="(1)",
+                   value=f"uniform {_fmt(t_value)}")
     common = {"kappaMethod": kappa}
     layers_d, layers_k = [], []
     if w.contact_resistance > 0:

@@ -17,9 +17,13 @@ Ablauf wie in SolidWorks Flow Simulation mit „Wärmeleitung in Festkörpern“
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+import shutil
+import tempfile
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from cfd_studio.core.step_file import DIALOG_FILTER as STEP_FILTER
@@ -28,7 +32,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QTreeWidgetItemIterator,
+    QAbstractSpinBox, QApplication, QDialog, QTreeWidgetItemIterator,
     QCheckBox, QComboBox, QDoubleSpinBox, QListWidget, QListWidgetItem, QFileDialog, QFormLayout, QHeaderView, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTableWidget,
     QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QStackedWidget, QMenu, QVBoxLayout, QWidget,
@@ -84,10 +88,18 @@ FLOW_UNITS = {"mass_flow": ("Massenstrom", "kg/h", 3600.0), "volume_flow": ("Vol
 
 
 def save_animation(images: list, path: Path, fps: int = 8) -> Path:
-    """Einzelbilder (PIL) als GIF oder – bei Endung .mp4 – als Video (H.264 über imageio-ffmpeg)."""
+    """Einzelbilder (PIL) als GIF oder – bei Endung .mp4 – als Video (H.264 über imageio-ffmpeg). Fehlt der
+    Video-Baustein, entsteht stattdessen ein GIF; zurück kommt die wirklich geschriebene Datei."""
     from PIL import Image
 
     path = Path(path)
+    if path.suffix.lower() == ".mp4":
+        try:
+            import imageio_ffmpeg
+
+            imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            path = path.with_suffix(".gif")
     if path.suffix.lower() == ".mp4":
         import imageio.v2 as imageio
 
@@ -258,6 +270,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         fl.addWidget(self._hh("Fluide", "fluids"))
         # Eigenschaften als Zeilen, je Fluid eine Spalte (passt in den schmalen Eigenschaftenbereich)
         self.fluid_table = QTableWidget(len(self.FLUID_ROWS), 0)
+        self.fluid_table.itemChanged.connect(self._fluid_renamed)
         self.fluid_table.setVerticalHeaderLabels(self.FLUID_ROWS)
         self.fluid_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         fl.addWidget(self._build_subdomain())      # Fluidteilraum wie in Flow, über der Tabelle
@@ -888,6 +901,30 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 names.append("".join(ch for ch in it.text().strip().lower() if ch.isalnum()) or f"fluid{c + 1}")
         return names
 
+    def _fluid_renamed(self, item) -> None:
+        """Ziele und Wandbedingungen nennen Fluide beim Namen: nach dem Umbenennen nachführen."""
+        if item.row() != 0:
+            return
+        moved, t = {}, self.fluid_table
+        for col, name in enumerate(self._goal_fluids()):
+            it = t.item(0, col)
+            old = it.data(Qt.UserRole + 1) if it is not None else None
+            if old and old != name:
+                moved[old] = name
+                t.blockSignals(True)
+                it.setData(Qt.UserRole + 1, name)
+                t.blockSignals(False)
+        if not moved:
+            return
+        for g in self.goals:
+            g.fluid = moved.get(g.fluid, g.fluid)
+        for w in self.walls:
+            w.targets = [f"fluid:{moved[x[6:]]}" if x.startswith("fluid:") and x[6:] in moved else x
+                         for x in w.targets]
+        self._fill_goal_table()
+        self._refresh_wall_list()
+        self._tree_timer.start()
+
     def _fill_goal_table(self) -> None:
         from cfd_studio.solver.goals import QUANTITIES
 
@@ -934,14 +971,45 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         t = self.goal_table
         g = self.goals[r]
         old = g.name
-        g.name = (t.item(r, 0).text().strip() if t.item(r, 0) else "") or g.name
-        if g.name != old:
+        new = (t.item(r, 0).text().strip() if t.item(r, 0) else "") or old
+        if new != old:
+            g.name = unique_name(new, [x for x in self.goals if x is not g] + self.equations)
             eg.rename(self.equations, old, g.name)
-        g.fluid = t.cellWidget(r, 1).currentData()
+            if g.name != new:
+                t.blockSignals(True)
+                t.item(r, 0).setText(g.name)
+                t.blockSignals(False)
+        fluid = t.cellWidget(r, 1).currentData()
+        if g.opening and fluid != g.fluid:
+            self._move_opening_goal(r, g, fluid)
+        g.fluid = fluid
         g.quantity = t.cellWidget(r, 2).currentData()
         g.convergence = t.cellWidget(r, 3).isChecked() and QUANTITIES[g.quantity][2]
         g.tolerance = t.cellWidget(r, 4).value() / 100.0
         self._tree_timer.start()
+
+    def _move_opening_goal(self, r: int, goal, fluid: str) -> None:
+        """Flächenziel nach einem Fluidwechsel: die Öffnung des alten Fluids gibt es beim neuen nicht. Es
+        wandert an dessen entsprechenden Ein- bzw. Auslass, sonst gilt es für das ganze Fluid."""
+        from cfd_studio.ui.boundary_page import GOAL_NAMES, opening_goal_name
+
+        setup = self.current_setup()
+        fluids = {f.name: f for f in setup.fluids}
+        old, new = fluids.get(goal.fluid), fluids.get(fluid)
+        opening = ""
+        if old is not None and new is not None and goal.opening in (old.inlet, old.outlet):
+            opening = new.inlet if goal.opening == old.inlet else new.outlet
+        others = [x for x in self.goals if x is not goal] + self.equations
+        automatic = old is not None and goal.quantity in GOAL_NAMES and re.sub(r" \d+$", "", goal.name) == re.sub(
+            r" \d+$", "", opening_goal_name(setup, [], goal.fluid, goal.opening, goal.quantity))
+        goal.opening = opening
+        if automatic and opening:                  # nach der alten Öffnung benannt: Name geht mit
+            name = opening_goal_name(setup, others, fluid, opening, goal.quantity)
+            eg.rename(self.equations, goal.name, name)
+            goal.name = name
+            self.goal_table.blockSignals(True)
+            self.goal_table.item(r, 0).setText(name)
+            self.goal_table.blockSignals(False)
 
     def add_goal(self, quantity: str = "dp_total", fluid: str | None = None):
         from cfd_studio.solver.goals import QUANTITIES, ChtGoal
@@ -1020,13 +1088,13 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self.w_kind = QComboBox()
         for key, label in WALL_KINDS.items():
             self.w_kind.addItem(label, key)
-        self.w_temp = _spin(-200.0, 2000.0, 20.0, 1, "°C")
-        self.w_flux = _spin(-1e7, 1e7, 0.0, 1, "W/m²")
-        self.w_flow = _spin(-1e7, 1e7, 0.0, 1, "W")
+        self.w_temp = _spin(-200.0, 2000.0, 20.0, 5, "°C")
+        self.w_flux = _spin(-1e7, 1e7, 0.0, 5, "W/m²")
+        self.w_flow = _spin(-1e7, 1e7, 0.0, 5, "W")
         self.w_natural = QCheckBox("natürliche Konvektion in Luft (h wird berechnet)")
-        self.w_htc = _spin(0.0, 1e6, 10.0, 1, "W/(m²·K)")
+        self.w_htc = _spin(0.0, 1e6, 10.0, 5, "W/(m²·K)")
         self.w_length = _spin(1.0, 10000.0, 100.0, 0, "mm")
-        self.w_amb = _spin(-100.0, 1000.0, 20.0, 1, "°C")
+        self.w_amb = _spin(-100.0, 1000.0, 20.0, 5, "°C")
         self.w_eps = _spin(0.0, 1.0, 0.0, 2, "")
         self.w_ins = _spin(0.0, 500.0, 0.0, 1, "mm")
         self.w_ins_k = _spin(0.001, 100.0, 0.04, 3, "W/(m·K)")
@@ -1116,8 +1184,9 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             "heat_flow": "Fester Gesamtwärmestrom, gleichmäßig auf die Flächen verteilt (z. B. Heizband). "
                          "Halbmodell: Wert für die Hälfte eingeben.",
             "convection": "Wärmeabgabe an die Umgebung: h außen = Konvektion + Strahlung, eine Dämmung liegt "
-                          "davor. Frei: h nach VDI-Näherung für Luft, wird mit der Oberflächentemperatur "
-                          "nachgeführt.",
+                          "davor. Frei: h nach VDI-Näherung für Luft. Der eigene Löser führt h mit der "
+                          "Oberflächentemperatur nach; OpenFOAM rechnet mit einem vorab geschätzten, festen h "
+                          "(bei Gas innen eher zu hoch).",
         }
         self.w_hint.setText(hints.get(kind, ""))
 
@@ -1293,6 +1362,30 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         elif self.geo is None:
             self.view3d.clear("Baugruppe importieren (Werkzeugleiste „STEP importieren“).")
 
+    def _input_state(self, project=None) -> str:
+        """Alle Eingaben als Text zum Vergleichen: aus den Feldern (``project`` None) oder aus einem Projekt."""
+        if project is None:
+            state = [self.current_setup().to_dict(), self.symmetry.currentData(),
+                     [w.strip() for w in self.ignore.text().split(";") if w.strip()],
+                     [w.strip() for w in self.porous_edit.text().split(";") if w.strip()]]
+        else:
+            state = [project.setup, project.symmetry, project.ignore, project.porous]
+        return json.dumps(json.loads(json.dumps(state, default=str)), sort_keys=True)
+
+    def unsaved(self) -> bool:
+        """Stehen in den Feldern Angaben, die noch nicht in der Projektdatei sind?"""
+        if (self.project is None or self.geo is None or not self.fluid_table.columnCount()
+                or not self.project.path.exists()):
+            return False
+        box = QApplication.focusWidget()
+        if isinstance(box, QAbstractSpinBox):
+            box.interpretText()                    # die Zahl, die gerade getippt wird, zählt mit
+        try:
+            now, saved = self._input_state(), self._input_state(cp.load(self.project.path))
+            return now != saved and (now, saved) != getattr(self, "_loaded_state", None)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def save(self) -> None:
         """Einstellungen aus den Tabellen ins Projekt schreiben."""
         if self.project is None:
@@ -1327,6 +1420,10 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self._describe_geometry()
         self._refresh_tree()
         self._update_actions()
+        # Vergleichsstand für „ungespeicherte Änderungen“: Felder und Datei, so wie sie gerade geladen wurden
+        self._loaded_state = None
+        if self.geo is not None and self.fluid_table.columnCount():
+            self._loaded_state = (self._input_state(), self._input_state(p))
 
     def _carried(self, old: ChtSetup, old_geo) -> ChtSetup:
         """Einstellungen nach einer neuen Zerlegung behalten, auch in den übrigen Simulationen."""
@@ -1389,7 +1486,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         """``make(geo)`` liefert die Einstellungen, sobald die nächste Zerlegung fertig ist."""
         self._pending_setup = make
 
-    def import_assembly(self, path: Path | None = None) -> bool:
+    def import_assembly(self, path: Path | None = None, before=None) -> bool:
+        """``before``: wird nach der Sicherung des alten Modells und vor dem Import aufgerufen."""
         if self.project is None:
             return False
         if path is None:
@@ -1397,7 +1495,31 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             if not f:
                 return False
             path = Path(f)
-        self.project.import_step(Path(path))
+        previous = None
+        if self.geo is not None and self.fluid_table.columnCount():
+            try:
+                p = self.project
+                old_step = p.step_path()
+                previous = {"geo": self.geo, "step_file": p.step_file, "setup": self.current_setup().to_dict(),
+                            "simulations": copy.deepcopy(p.simulations), "mesh_signature": p.mesh_signature,
+                            "discs": list(p.discs)}
+                # Scheitert die Zerlegung, kommt beides zurück: die Datei (auch bei gleichem Namen) und die Zerlegung
+                previous["files"] = tempfile.TemporaryDirectory(prefix="cfdstudio_modell_")
+                backup = Path(previous["files"].name)
+                if old_step is not None and old_step.is_file():
+                    shutil.copy2(old_step, backup / "modell.step")
+                if p.geometry_dir().is_dir():
+                    shutil.copytree(p.geometry_dir(), backup / "geometrie")
+            except Exception:  # noqa: BLE001 – Tabellen unvollständig: nichts zu übertragen
+                previous = None
+        self._previous_model = previous
+        try:
+            if before is not None:
+                before()
+            self.project.import_step(Path(path))
+        except Exception:
+            self._restore_previous_model()
+            raise
         if self.project.discs:                     # Deckel liegen an den Öffnungen des alten Modells
             self.log.appendPlainText(f"{len(self.project.discs)} selbst erstellte Deckel gehörten zum alten Modell und "
                                      "sind entfernt.")
@@ -1487,6 +1609,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self.fluid_table.setHorizontalHeaderItem(r, QTableWidgetItem(f.name))
             item = QTableWidgetItem(f.name)
             item.setData(Qt.UserRole, f.key)
+            item.setData(Qt.UserRole + 1, f.name)
             self.fluid_table.setItem(0, r, item)
             kind = QComboBox()
             kind.addItem("Gas", "gas")
@@ -1547,6 +1670,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             fuel.setCurrentIndex(max(0, fuel.findData(f.fuel)))
             self.fluid_table.setCellWidget(10, r, fuel)
             self.fluid_table.setCellWidget(11, r, _spin(1.0, 20.0, f.air_ratio, 2))
+            air = self.fluid_table.cellWidget(11, r)
+            med.currentIndexChanged.connect(lambda _i, m=med, b=fuel, a=air: self._sync_exhaust(m, b, a))
+            if kind.currentData() == "gas" and not f.fuel:
+                self._sync_exhaust(med, fuel, air)
+            else:                               # geladenes Abgas merken, sonst bliebe es beim Wechsel auf Luft
+                med.setProperty("exhaust", f.medium)
             self.fluid_table.setCellWidget(12, r, _spin(0.0, 99.0, f.water_fraction * 100.0, 1, "%"))
             pout = _spin(0.1, 100.0, f.p_outlet / 1e5, 5, "bar")
             pout.setToolTip("Absolutdruck am Auslass: Abgas ins Freie ≈ 1,013 bar, Heizungswasser z. B. 3 bar. "
@@ -1555,7 +1684,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self.fluid_table.setCellWidget(13, r, pout)
             self.fluid_table.setCellWidget(14, r, self._particle_button(f.particles, f.name))
             kind.currentIndexChanged.connect(
-                lambda _i, med=med, kind=kind: self._fill_medium(med, kind.currentData(), ""))
+                lambda _i, med=med, kind=kind, b=fuel, a=air: (self._fill_medium(med, kind.currentData(), ""),
+                                                               self._sync_exhaust(med, b, a)))
             for col in (1, 2, 3, 4, 7, 10):
                 self.fluid_table.cellWidget(col, r).currentIndexChanged.connect(self._tree_timer.start)
             for col in (1, 10):
@@ -1583,7 +1713,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             for key, (label, *_rest) in SOLID_MATERIALS.items():
                 c.addItem(label, key)
             c.addItem(NOT_COMPUTED, "")
-            want = material_of.get(b.key, "" if b.point is None else "steel")
+            want = material_of.get(b.key, "" if b.point is None or b.key in setup.excluded_bodies else "steel")
             if want and c.findData(want) < 0:          # eigener Stoff, der nicht mehr in der Datenbank steht
                 c.insertItem(c.count() - 1, f"{material_label(want)} (nur im Projekt)", want)
             c.setCurrentIndex(max(0, c.findData(want)))
@@ -1741,7 +1871,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 from cfd_studio.ui.layer_dialog import LayerDialog
 
                 dlg = LayerDialog(name, self._contact_layers.get(pair) or [], self)
-                if dlg.exec() != dlg.Accepted:
+                if dlg.exec() != QDialog.Accepted:
                     return
                 ls = dlg.layers()
                 if ls:
@@ -1801,6 +1931,20 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if key in EXHAUST_MEDIA:               # Abgas: Zusammensetzung gehört zum Stoff (Taupunkt, c_p(T))
             f.fuel, f.air_ratio = EXHAUST_MEDIA[key]
 
+    @staticmethod
+    def _sync_exhaust(medium, fuel, air) -> None:
+        """Brennstoff und λ dem gewählten Abgas nachführen; beim Wechsel weg vom Abgas wieder zurücknehmen."""
+        from cfd_studio.physics.combustion import EXHAUST_MEDIA
+
+        preset = EXHAUST_MEDIA.get(medium.currentData())
+        old = EXHAUST_MEDIA.get(medium.property("exhaust"))
+        if preset:
+            fuel.setCurrentIndex(max(0, fuel.findData(preset[0])))
+            air.setValue(preset[1])
+        elif old and fuel.currentData() == old[0] and abs(air.value() - old[1]) < 1e-9:
+            fuel.setCurrentIndex(0)
+        medium.setProperty("exhaust", medium.currentData() if preset else "")
+
     def current_setup(self) -> ChtSetup:
         """Einstellungen aus den Tabellen lesen."""
         g = self.geo
@@ -1832,8 +1976,11 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 self._apply_medium(f, t.cellWidget(7, r).currentData() or "")
                 f.fouling = t.cellWidget(9, r).value()
                 if kind == "gas":
-                    f.fuel = t.cellWidget(10, r).currentData() or ""
-                    f.air_ratio = t.cellWidget(11, r).value()
+                    from cfd_studio.physics.combustion import EXHAUST_MEDIA
+
+                    fuel = t.cellWidget(10, r).currentData() or ""
+                    if fuel or f.medium not in EXHAUST_MEDIA:   # Abgas-Stoff bringt seine Zusammensetzung mit
+                        f.fuel, f.air_ratio = fuel, t.cellWidget(11, r).value()
                     f.water_fraction = t.cellWidget(12, r).value() / 100.0
             if t.rowCount() > 13 and t.cellWidget(13, r) is not None:
                 f.p_outlet = t.cellWidget(13, r).value() * 1e5
@@ -1841,12 +1988,14 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 f.particles = t.cellWidget(14, r).property("settings") or None
             self._apply_openings(f, fs)
             fluids.append(f)
-        materials = {}
+        materials, excluded = {}, []
         for r in range(self.solid_table.rowCount()):
             mat = self.solid_table.cellWidget(r, 2).currentData()
             key = self.solid_table.item(r, 0).data(Qt.UserRole)
             if mat and g.body(key).point is not None:
                 materials[key] = mat
+            elif not mat and g.body(key).point is not None:
+                excluded.append(key)
         contacts = self.current_contacts() if hasattr(self, "contact_table") else []
         # nur Kontakte zwischen gerechneten Bauteilen
         contacts = [c for c in contacts if c.body_a in materials and c.body_b in materials]
@@ -1876,7 +2025,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                         **copy.deepcopy(getattr(self, "_kept", {})),
                         iterations=self.iterations.value(),
                         n_processes=self.processes.value(), axial_stretch=self.stretch.value(), walls=walls,
-                        contacts=contacts, heat_sources=heat, goals=goal_list,
+                        contacts=contacts, heat_sources=heat, goals=goal_list, excluded_bodies=excluded,
                         equation_goals=equations,
                         porous=self.current_porous() if hasattr(self, "porous_table") else {},
                         part_fouling=part_fouling, layers=self.layers.value(),
@@ -2749,6 +2898,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if kind == "fluid":
             self.fluid_table.item(0, i).setText(new)
         else:
+            if kind in ("goal", "equation"):
+                new = unique_name(new, [x for x in self.goals + self.equations if x is not lists[kind][i]])
             lists[kind][i].name = new
             if kind in ("goal", "equation"):
                 eg.rename(self.equations, old, new)
@@ -3265,8 +3416,9 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if self._live is not None and self.worker is not None and not self._live_timer.isActive():
             self._read_monitor(self._live)
 
-    def _read_monitor(self, live: dict) -> tuple[list, dict]:
-        """Ziele und Residuen des laufenden Laufs lesen und melden."""
+    def _read_monitor(self, live: dict, final: bool = False) -> tuple[list, dict]:
+        """Ziele und Residuen des laufenden Laufs lesen und melden. ``final``: Der Lauf ist zu Ende, dann gelten
+        die gespeicherten Zielwerte (die Zwischenwerte rechnen noch mit der geschätzten Anfangsdichte)."""
         from cfd_studio.postprocessing import live as lv
 
         setup = live["setup"]
@@ -3274,6 +3426,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             goals = lv.live_goals(live["run_dir"], setup, openfoam=live["openfoam"])
         except Exception:  # noqa: BLE001 – Datei wird gerade geschrieben: beim nächsten Mal
             goals = []
+        if final:
+            from cfd_studio.core.cht_workflow import read_cht
+
+            saved = read_cht(live["run_dir"])
+            if saved and saved.get("goals"):
+                goals = eg.with_equations(saved["goals"], getattr(setup, "equation_goals", None) or [])
         try:                                       # Residuen und Δp_t bis jetzt (Reiter „Konvergenz“)
             hist = lv.live_convergence(live["run_dir"], [f.name for f in setup.fluids], goals)
         except Exception:  # noqa: BLE001 – Log wird gerade geschrieben
@@ -4148,7 +4306,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if self._monitor_timer.isActive():
             self._monitor_timer.stop()
             if self._live is not None:
-                self._read_monitor(self._live)     # letzter Stand bleibt im Rechenmonitor stehen
+                self._read_monitor(self._live, final=True)     # Endwerte bleiben im Rechenmonitor stehen
             self.run_ended.emit(text)
         self._live_timer.stop()
         self._live = self._live_goals = None       # ab jetzt gilt das gespeicherte Endergebnis
@@ -4218,6 +4376,10 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 self._carry = self.geo
             except Exception:  # noqa: BLE001 – Tabellen unvollständig: Vorschlag des Programms
                 self._carry = None
+        elif getattr(self, "_previous_model", None):        # neues Modell eingelesen: Eingaben übertragen
+            previous = self._previous_model
+            self._carry = previous["geo"]
+            p.setup, p.simulations = previous["setup"], copy.deepcopy(previous["simulations"])
         if self._carry is None:
             p.setup = None
         p.save()
@@ -4313,6 +4475,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if runner is None:
             return
         self.project.setup = setup.to_dict()
+        self.project.mesh_signature = ""      # das alte Netz wird gleich ersetzt, auch wenn abgebrochen wird
         self.project.save()
         geo, gdir, mdir = self.geo, self.project.geometry_dir(), self.project.mesh_dir()
 
@@ -4327,6 +4490,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
     def _mesh_signature(setup: ChtSetup) -> str:
         d = {"cell": setup.cell_size, "level": setup.surface_level, "stretch": setup.axial_stretch,
              **({"layers": [setup.layers, setup.layer_expansion, setup.layer_final]} if setup.layers else {}),
+             **({"local": [asdict(m) for m in setup.local_meshes]} if setup.local_meshes else {}),
              "zones": sorted((s.name, tuple(s.bodies)) for s in setup.solids) + sorted((f.name, f.key) for f in setup.fluids)}
         return json.dumps(d, sort_keys=True)
 
@@ -4391,6 +4555,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             pending = getattr(self, "_pending_setup", None)
             self._pending_setup = None
             old_geo, self._carry = getattr(self, "_carry", None), None
+            self._previous_model = None
             try:
                 if callable(pending):                    # externe Strömung: Vorgaben aus der Zerlegung
                     pending = pending(self.geo)
@@ -4459,9 +4624,31 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self._refresh_tree()
             self.show_study(self._study_name)
 
+    def _restore_previous_model(self) -> None:
+        """Das neu eingelesene Modell ließ sich nicht zerlegen: mit dem bisherigen weiterarbeiten."""
+        previous, self._previous_model, self._carry = getattr(self, "_previous_model", None), None, None
+        if not previous or self.project is None:
+            return
+        for key in ("step_file", "setup", "simulations", "mesh_signature", "discs"):
+            setattr(self.project, key, previous[key])
+        backup = Path(previous["files"].name)
+        try:
+            if (backup / "modell.step").is_file():
+                shutil.copy2(backup / "modell.step", self.project.step_path())
+            if (backup / "geometrie").is_dir():
+                shutil.copytree(backup / "geometrie", self.project.geometry_dir(), dirs_exist_ok=True)
+        except OSError as exc:
+            self.log.appendPlainText(f"Das bisherige Modell ließ sich nicht vollständig zurückholen: {exc}")
+        self.project.save()
+        self.geo = previous["geo"]
+        self._load_into_ui()
+        self._show_geometry()
+        self.log.appendPlainText("Das bisherige Modell und seine Einstellungen gelten weiter.")
+
     def _on_cancelled(self) -> None:
         self._end("Abgebrochen")
         if self.job_kind == "analyze":
+            self._restore_previous_model()
             self._describe_geometry()
             if self.geo is None and self.preview is None and not self._preview_running:
                 self.view3d.clear("Prüfung abgebrochen. „Geometrie prüfen“ startet sie neu.")
@@ -4473,6 +4660,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self._fail_text = message
         self._end("Fehlgeschlagen")
         if kind == "analyze":                          # Klartext auf der Seite, das Modell bleibt sichtbar
+            self._restore_previous_model()
             message = re.sub(r"^(?:\w*(?:Error|Exception): )+", "", message.strip())
             self._check_error = message
             self.log.appendPlainText(f"Geometrie prüfen: {message}")
@@ -6358,6 +6546,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                          "", "", note, " / ".join(f"{v * 1000:.0f}" for v in f["location"])))
         return rows
 
+    def _threshold_from_limits(self, parts: list[dict]) -> None:
+        """Hotspot-Schwelle = niedrigster Richtwert der Werkstoffe, solange keine eigene eingetragen ist."""
+        limits = [p["limit"] for p in parts if p["limit"] is not None]
+        if limits and not getattr(self, "_threshold_set", False):
+            self.max_threshold.setValue(min(limits))
+
     def show_max_temperatures(self) -> None:
         from PySide6.QtGui import QBrush, QColor
 
@@ -6371,9 +6565,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if res is None:
             return
         parts, _ = res
-        limits = [p["limit"] for p in parts if p["limit"] is not None]
-        if limits and not getattr(self, "_threshold_set", False):
-            self.max_threshold.setValue(min(limits))
+        self._threshold_from_limits(parts)
         for i, row in enumerate(self.max_rows()):
             t.insertRow(i)
             color = "#000000"
@@ -6462,6 +6654,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             if not quiet:
                 QMessageBox.information(self, "CFD Studio", "Für diesen Lauf liegen keine Festkörpertemperaturen vor.")
             return False
+        self._threshold_from_limits(parts)              # auch ohne den Reiter geöffnet zu haben (Bericht)
         thr = self.max_threshold.value()
         t_hi = max(float(np.max(x.internal.cell_data["T"])) for x in solids if "T" in x.internal.cell_data)
         top = parts[: self.max_count.value()]
@@ -6683,11 +6876,16 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if not images:
             return None
         images = self._frame_animation(images, axis, lo_ax, hi_ax)
-        save_animation(images + images[-2:0:-1], Path(path), fps=8)
-        self.stage_changed.emit(f"Animation gespeichert: {path}")
+        path = self._save_animation(images + images[-2:0:-1], Path(path), fps=8)
         if auto:
             outputs.open_file(Path(path))
         return Path(path)
+
+    def _save_animation(self, images: list, path: Path, fps: int) -> Path:
+        written = save_animation(images, path, fps)
+        note = "" if written == path else " (als GIF, weil der Video-Baustein imageio-ffmpeg fehlt)"
+        self.stage_changed.emit(f"Animation gespeichert: {written}{note}")
+        return written
 
     def animate_orbit(self, path: Path | None = None, frames: int = 36) -> Path | None:
         """Aktuelle Darstellung einmal um das Modell drehen (GIF oder MP4)."""
@@ -6730,8 +6928,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self.view3d.camera_azimuth, self.view3d.loose_fit = 0.0, False
         if not images:
             return None
-        save_animation(images, Path(path), fps=12)
-        self.stage_changed.emit(f"Animation gespeichert: {path}")
+        path = self._save_animation(images, Path(path), fps=12)
         if auto:
             outputs.open_file(Path(path))
         return Path(path)
@@ -6988,7 +7185,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             from PySide6.QtWidgets import QFileDialog, QInputDialog
 
             names, _ = QFileDialog.getOpenFileNames(self, "Varianten (Projekte) wählen",
-                                                    str(self.project.directory().parent),
+                                                    str(self.project.directory.parent),
                                                     f"Baugruppen-Projekt (*{cp.SUFFIX})")
             if not names:
                 return False

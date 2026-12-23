@@ -5,6 +5,17 @@ import sys
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _keine_rueckfrage(monkeypatch):
+    """Eine echte Rückfrage (etwa beim Schließen eines Fensters) hielte den Testlauf für immer an.
+
+    Tests, die eine bestimmte Antwort brauchen, ersetzen ``QMessageBox.question`` selbst.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    if widgets:
+        monkeypatch.setattr(widgets.QMessageBox, "question", lambda *a, **k: widgets.QMessageBox.Discard)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _qt_geordnet_beenden():
     """Baut Qt am Ende geordnet ab.
@@ -19,6 +30,9 @@ def _qt_geordnet_beenden():
         return
     from PySide6.QtCore import QCoreApplication, QEvent
     import shiboken6
+
+    # Offene Fenster fragen beim Schließen nach ungespeicherten Änderungen – hier klickt niemand
+    widgets.QMessageBox.question = lambda *a, **k: widgets.QMessageBox.Discard
 
     # Menüs zählen auch zu den obersten Fenstern. Sie gehören aber ihrem Eltern-Widget: Einzeln gelöscht,
     # greift z. B. eine QToolBar danach auf ihr verschwundenes Überlaufmenü zu und der Prozess stürzt ab.

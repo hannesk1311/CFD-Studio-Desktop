@@ -69,7 +69,7 @@ def fan_zone(fan: dict, cell: float) -> tuple[str, str]:
         lo[i], hi[i] = min(a, b), max(a, b)
         return "(" + " ".join(map(_fmt, lo)) + ") (" + " ".join(map(_fmt, hi)) + ")"
 
-    disc, up = box(pos - t / 2, pos + t / 2), box(pos - t / 2 - 1e3 * sign, pos - t / 2)
+    disc, up = box(pos - t / 2, pos + t / 2), box(pos - sign * t / 2 - 1e3 * sign, pos - sign * t / 2)
     n = fan["name"]
     flow = [0.0, 0.0, 0.0]
     flow[i] = sign

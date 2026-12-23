@@ -60,17 +60,30 @@ class AppSettings:
 def load_settings(path: Path | None = None) -> AppSettings:
     path = path or settings_path()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        known = {k: v for k, v in data.items() if k in AppSettings.__dataclass_fields__}
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return AppSettings()
+    try:
+        data = json.loads(text)
+        default = AppSettings()
+        known = {k: v for k, v in data.items() if k in AppSettings.__dataclass_fields__
+                 and (getattr(default, k) is None or isinstance(v, type(getattr(default, k)))
+                      or (type(getattr(default, k)) is float and type(v) is int))}
         return AppSettings(**known)
-    except (OSError, ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
+        try:                            # aufheben: das nächste Speichern schreibt sonst Standardwerte darüber
+            path.with_name(path.name + ".defekt").write_text(text, encoding="utf-8", newline="\n")
+        except OSError:
+            pass
         return AppSettings()
 
 
 def save_settings(settings: AppSettings, path: Path | None = None) -> None:
     path = path or settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(settings), indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+    tmp = path.with_name(path.name + ".tmp")        # als Ganzes austauschen, nie halb geschrieben
+    tmp.write_text(json.dumps(asdict(settings), indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 class BackendUnavailable(RuntimeError):

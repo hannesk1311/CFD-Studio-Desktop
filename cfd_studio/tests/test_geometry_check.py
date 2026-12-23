@@ -70,6 +70,7 @@ def test_settings_survive_renumbering():
     s.walls = [ChtWallCondition("Außen", ["body2__aussen", "fluid:abgas"], htc=7.0), ChtWallCondition("Alu", ["body1__aussen"])]
     s.contacts = [ChtContact("body1", "body2", 1e-3)]
     s.heat_sources = {"body2": 5.0, "body1": 3.0}
+    s.excluded_bodies = ["body2"]
     s.local_meshes = [ChtLocalMesh("L", ["body2"], surface_level=3)]
     s.goals = [ChtGoal("dp", "abgas", "dp_total")]
 
@@ -86,6 +87,7 @@ def test_settings_survive_renumbering():
     assert next(f for f in c.fluids if f.name == "wasser").fouling == 1e-4
     assert [z.bodies for z in c.solids] == [["body1"]] and c.solids[0].material == s.solids[1].material
     assert [w.targets for w in c.walls] == [["body1__aussen", "fluid:abgas"]] and c.walls[0].htc == 7.0
+    assert c.excluded_bodies == ["body1"]                      # wandert mit der neuen Nummer mit
     assert c.contacts == [] and c.heat_sources == {"body1": 5.0} and c.local_meshes[0].bodies == ["body1"]
     assert [g.name for g in c.goals] == ["dp"]
     text = " ".join(lost)

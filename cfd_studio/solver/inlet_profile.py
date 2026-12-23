@@ -30,7 +30,9 @@ def factor(profile: str, xyz: np.ndarray, r: np.ndarray, radius: float) -> np.nd
         try:
             out = np.broadcast_to(_evaluate(_VARIABLES.sub(r"{\1}", text), lookup), r.shape).astype(float)
         except EquationError as exc:
-            raise ValueError(f"Profil: {exc}") from None
+            # die Meldungen der Gleichungsziele nennen { } – im Profil gibt es keine Klammern
+            text_ = str(exc).replace("Ziele stehen in geschweiften Klammern.", "Variablen sind x, y, z, r, R.")
+            raise ValueError(f"Profil: {text_}") from None
     if not np.all(np.isfinite(out)) or np.any(out < 0) or not np.any(out > 0):
         raise ValueError("Profil: der Faktor muss überall eine Zahl ab null sein und irgendwo größer als null")
     return out

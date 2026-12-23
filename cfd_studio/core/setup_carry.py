@@ -156,6 +156,7 @@ def carry_setup(old: ChtSetup, old_geo, new_geo, base: ChtSetup) -> tuple[ChtSet
         else:
             lost.append(f"Wandbedingung „{w.name}“")
     s.walls = walls
+    s.excluded_bodies = [bodies[b] for b in s.excluded_bodies if b in bodies]
     contacts = [c for c in s.contacts if c.body_a in bodies and c.body_b in bodies]
     if len(contacts) < len(s.contacts):
         lost.append(f"{len(s.contacts) - len(contacts)} Kontaktwiderstände")

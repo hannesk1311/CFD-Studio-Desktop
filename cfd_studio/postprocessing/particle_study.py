@@ -47,7 +47,9 @@ def _fates(data, lines) -> list[str]:
             out.append(WALL)
         else:
             flux = 0.0 if faces["flux"] is None else float(faces["flux"][i])
-            out.append(OUTLET if flux > 1e-12 else INLET if flux < -1e-12 else SIDE)
+            # An der Symmetrieebene läuft die Strömung entlang der Fläche; nur quer hindurch ist eine Öffnung
+            limit = 1e-12 if faces["through"] is None else max(0.3 * float(faces["through"][i]), 1e-12)
+            out.append(OUTLET if flux > limit else INLET if flux < -limit else SIDE)
     return out
 
 

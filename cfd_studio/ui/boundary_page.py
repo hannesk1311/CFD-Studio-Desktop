@@ -381,7 +381,8 @@ class BoundaryPage(QWidget):
             self.profile.setText(base.profile)
             self.swirl.setValue(base.swirl)
             self.zeta.setValue(base.zeta)
-            points = base.curve or FAN_PRESETS[list(FAN_PRESETS)[-1 if liquid else 1]]
+            broken = cond is not None and cond.kind == "fan" and not cond.curve
+            points = [] if broken else base.curve or FAN_PRESETS[list(FAN_PRESETS)[-1 if liquid else 1]]
             self.preset.setCurrentIndex(max(0, next((i for i in range(1, self.preset.count())
                                                      if self.preset.itemData(i) == points), 0)))
             self.curve.setPlainText(curve_text(points))
@@ -824,8 +825,11 @@ class BoundaryMixin(WallBoundaryMixin):
 
     def _defaults(self, f) -> dict[str, float]:
         """Vorschlagswerte je Art (SI) für neue Bedingungen dieses Fluids."""
-        mass = f.flow_value if f.flow_kind == "mass_flow" else f.flow_value * f.density
-        volume = f.flow_value if f.flow_kind == "volume_flow" else f.flow_value / max(f.density, 1e-9)
+        rho = f.density
+        if f.kind == "gas":
+            rho = f.p_outlet / (8314.46 / f.molar_mass * (f.t_inlet + 273.15))
+        mass = f.flow_value if f.flow_kind == "mass_flow" else f.flow_value * rho
+        volume = f.flow_value if f.flow_kind == "volume_flow" else f.flow_value / max(rho, 1e-9)
         return {"mass_flow": mass, "volume_flow": volume, "velocity": 1.0 if f.kind == "liquid" else 10.0,
                 "mach": 0.1, "pressure": f.p_outlet, "total_pressure": f.p_outlet, "environment": f.p_outlet,
                 "fan": f.p_outlet}

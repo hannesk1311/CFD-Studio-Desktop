@@ -200,13 +200,15 @@ def _boundary(data: ResultData) -> dict:
                 continue
             v = values.setdefault(key, np.full(len(centres), np.nan))
             v[on_wall] = w[idx[on_wall]]
-    flux = None                                             # Volumenstrom je Randfläche, + nach außen
+    flux = through = None                                   # Volumenstrom je Randfläche, + nach außen
     if "U" in surf.cell_data:
         normals = surf.compute_normals(cell_normals=True, point_normals=False, consistent_normals=False,
                                        auto_orient_normals=False, split_vertices=False)["Normals"]
-        flux = np.einsum("ij,ij->i", np.asarray(surf.cell_data["U"], dtype=float), np.asarray(normals)) * area
+        u = np.asarray(surf.cell_data["U"], dtype=float)
+        flux = np.einsum("ij,ij->i", u, np.asarray(normals)) * area
+        through = np.linalg.norm(u, axis=1) * area
     data._boundary_faces = {"centres": centres, "area": area, "values": values, "flux": flux,
-                            "surface": surf, "wall": wall}
+                            "through": through, "surface": surf, "wall": wall}
     return data._boundary_faces
 
 

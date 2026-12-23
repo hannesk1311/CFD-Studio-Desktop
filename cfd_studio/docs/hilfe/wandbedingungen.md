@@ -22,7 +22,11 @@
 | Außenwand | **Tw** oder **α** mit Umgebungstemperatur, für die Außenflächen der Bauteile |
 
 - α kann ein fester Wert sein oder wird für **natürliche Konvektion** in Luft
-  berechnet.
+  berechnet. Der eigene Löser führt α mit der Oberflächentemperatur nach.
+  OpenFOAM kennt das nicht und rechnet mit einem festen α, geschätzt aus der
+  Temperatur am Einlass. Ist die Wand deutlich kälter als das Medium (typisch
+  bei Gas innen), ist der Wärmeverlust dadurch zu hoch – dann den eigenen Löser
+  nehmen oder α selbst eintragen.
 - Die Wandart steht nicht in der Datei, sondern folgt aus den Angaben. Eine
   reale Wand, die nur α an Außenflächen hat, erscheint deshalb beim nächsten
   Öffnen als Außenwand – gerechnet wird dasselbe.

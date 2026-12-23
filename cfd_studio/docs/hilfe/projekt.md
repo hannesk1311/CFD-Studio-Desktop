@@ -69,9 +69,13 @@ eigener Projektordner.
 
 ## Tipps
 
-- **Speichern unter …** legt eine Kopie an, z. B. für eine Variante mit
-  geänderter Geometrie. Vergleichen lassen sich die Varianten dann unter
+- **Speichern unter …** kopiert den ganzen Projektordner mit Modell, Netz und
+  Läufen, z. B. für eine Variante mit geänderter Geometrie. Danach arbeitest
+  du in der Kopie; das Original bleibt so, wie es zuletzt gespeichert war.
+  Vergleichen lassen sich die Varianten dann unter
   [Varianten vergleichen](varianten.md).
+- **Modell neu importieren:** Fluide, Werkstoffe und Randbedingungen gehen mit.
+  Was es im neuen Modell nicht mehr gibt, steht danach im Protokoll.
 - Jeder Lauf liegt im Projektordner unter `laeufe/`. Alte Läufe kannst du
   dort löschen, wenn der Platz knapp wird.
 - Projekte sind vom Programm getrennt. Updates verändern sie nicht.

@@ -2,25 +2,67 @@
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QEvent, QObject
-from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QSpinBox
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
+from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QSpinBox, QToolTip
 
 
 class DecimalPointFilter(QObject):
-    """Punkt statt Komma tippen: In Feldern mit Dezimalkomma wird der getippte Punkt zum Komma.
+    """Punkt und Komma gelten in Zahlenfeldern beide als Dezimalzeichen.
 
-    Sonst liest Qt „2.5“ als Tausendergruppe, und im Feld steht stillschweigend 25 statt 2,5.
-    Wirkt nur für Eingabefelder (QDoubleSpinBox) in einer Sprache mit Dezimalkomma.
+    Sonst hält Qt das jeweils andere Zeichen für eine Tausendergruppe: Aus „2.5“ wird bei deutschem Windows
+    stillschweigend 25 (und aus „2,5“ bei englischem ebenso). Wirkt beim Tippen und beim Einfügen (Strg+V und
+    Kontextmenü). „1.500“ kann auch 1500 heißen: Dann zeigt ein Hinweis, welcher Wert übernommen wurde.
+    Die Tasten kommen am Zahlenfeld selbst an, nicht an seiner Eingabezeile.
     """
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 – Qt
-        if event.type() == QEvent.KeyPress and event.text() == "." and isinstance(obj, QLineEdit):
-            spin = obj.parent()
-            if isinstance(spin, QAbstractSpinBox) and isinstance(spin, QDoubleSpinBox) \
-                    and spin.locale().decimalPoint() == ",":
-                obj.insert(",")
-                return True
-        return False
+        if event.type() not in (QEvent.KeyPress, QEvent.ContextMenu):
+            return False
+        spin = obj.parent() if isinstance(obj, QLineEdit) else obj
+        if not isinstance(spin, QDoubleSpinBox) or spin.isReadOnly():
+            return False
+        if event.type() == QEvent.ContextMenu:
+            menu = self.context_menu(spin)
+            menu.exec(event.globalPos())
+            menu.deleteLater()
+            return True
+        point = spin.locale().decimalPoint()
+        if event.text() == ("." if point == "," else ","):
+            spin.findChild(QLineEdit).insert(point)
+            return True
+        return event.matches(QKeySequence.Paste) and self.paste(spin)
+
+    @staticmethod
+    def paste(spin: QDoubleSpinBox) -> bool:
+        """Zahl aus der Zwischenablage mit fremdem Dezimalzeichen einfügen; False: Qt liest sie selbst richtig."""
+        point = spin.locale().decimalPoint()
+        other = "." if point == "," else ","
+        text = QGuiApplication.clipboard().text().strip()
+        if text.count(other) != 1 or point in text:            # „5.000,5“
+            return False
+        new = text.replace(other, point)
+        spin.findChild(QLineEdit).insert(new)
+        if re.fullmatch(r"[+-]?[1-9]\d{0,2}[.,]\d{3}", text):
+            QToolTip.showText(spin.mapToGlobal(spin.rect().bottomLeft()),
+                              f"Übernommen als {new} (Dezimalzahl), nicht als {text.replace(other, '')}.", spin)
+        return True
+
+    def context_menu(self, spin: QDoubleSpinBox):
+        """Kontextmenü des Feldes, „Einfügen“ mit derselben Umrechnung wie Strg+V."""
+        edit = spin.findChild(QLineEdit)
+        menu = edit.createStandardContextMenu()
+        old = next((a for a in menu.actions() if a.objectName() == "edit-paste"), None)
+        if old is not None:
+            new = QAction(old.icon(), old.text(), menu)
+            new.setObjectName("edit-paste")
+            new.setEnabled(old.isEnabled())
+            new.triggered.connect(lambda: self.paste(spin) or edit.paste())
+            menu.insertAction(old, new)
+            menu.removeAction(old)
+        return menu
 
 
 class CompactDoubleSpinBox(QDoubleSpinBox):

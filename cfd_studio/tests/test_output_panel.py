@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["CFDSTUDIO_3D"] = "static"
 
 import pytest
+from PySide6.QtCore import Qt
 
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 pytest.importorskip("gmsh")
@@ -195,30 +196,41 @@ def test_results_table_uses_icons_not_glyphs(window):
         assert item.data(256) == ("ok" if ok else "fail")
 
 
-def test_typed_point_becomes_decimal_comma(app):
-    """Mit deutscher Zahlendarstellung darf „2.5“ nicht als 25 gelesen werden."""
-    from PySide6.QtCore import QLocale, Qt
+@pytest.mark.parametrize("language, typed, shown", [("de_DE", "2.5", "2,5"), ("de_DE", "2,5", "2,5"),
+                                                    ("en_US", "2,5", "2.5"), ("en_US", "2.5", "2.5")])
+def test_point_and_comma_both_separate_decimals(app, language, typed, shown):
+    """„2.5“ darf nicht als 25 gelesen werden. Getippt wird in das Feld mit dem Fokus, wie bei der Tastatur."""
+    from PySide6.QtCore import QLocale
     from PySide6.QtTest import QTest
 
     from cfd_studio.ui.widgets import CompactDoubleSpinBox, DecimalPointFilter
 
-    old = QLocale()
-    QLocale.setDefault(QLocale(QLocale.German, QLocale.Germany))
     flt = DecimalPointFilter(app)
     app.installEventFilter(flt)
+    w = CompactDoubleSpinBox()
     try:
-        w = CompactDoubleSpinBox()
+        w.setLocale(QLocale(language))
         w.setRange(0, 1000)
         w.setDecimals(3)
         w.show()
-        w.lineEdit().selectAll()
-        QTest.keyClicks(w.lineEdit(), "2.5")
+        w.activateWindow()
+        w.setFocus()
+        app.processEvents()
+        target = app.focusWidget()
+        assert target is w                                  # nicht die Eingabezeile darin
+        w.selectAll()
+        QTest.keyClicks(target, typed)
+        w.interpretText()
+        assert w.value() == pytest.approx(2.5) and w.text() == shown
+        app.clipboard().setText(typed)
+        w.setValue(0)
+        w.selectAll()
+        QTest.keyClick(target, Qt.Key_V, Qt.ControlModifier)
         w.interpretText()
         assert w.value() == pytest.approx(2.5)
-        assert w.text() == "2,5"
     finally:
         app.removeEventFilter(flt)
-        QLocale.setDefault(old)
+        w.close()
         w.deleteLater()
 
 

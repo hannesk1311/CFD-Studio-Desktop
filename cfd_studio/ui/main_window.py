@@ -12,6 +12,7 @@ Arbeitsablauf in :mod:`cfd_studio.core.step_workflow` auf.
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -23,7 +24,7 @@ import numpy as np
 from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QUrl, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDockWidget, QFileDialog, QMenu, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
+    QAbstractSpinBox, QApplication, QDockWidget, QFileDialog, QMenu, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
     QMainWindow, QPushButton, QToolButton, QVBoxLayout, QWidget,
     QProgressBar,
     QMessageBox, QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QStyle, QTabWidget,
@@ -412,7 +413,8 @@ class MainWindow(QMainWindow):
         self.act_report = mk("&Bericht erstellen (PDF) …", QKeySequence("Ctrl+P"), lambda: self.create_report())
         self.act_report.setEnabled(False)
         outputs.set_target(self._output_target)
-        act_report_as = mk("Bericht speichern &unter … (PDF/Word)", None, lambda: self.create_report(ask=True))
+        self.act_report_as = mk("Bericht speichern &unter … (PDF/Word)", None, lambda: self.create_report(ask=True))
+        self.act_report_as.setEnabled(False)
         self.act_report_template = mk("Berichts&vorlage (Logo, Kapitel) …", None, self.edit_report_template)
         self.act_quit = mk("&Beenden", QKeySequence.Quit, self.close)
         self.act_mesh = mk("&Netz erzeugen", QKeySequence("F6"), self.start_mesh,
@@ -458,7 +460,7 @@ class MainWindow(QMainWindow):
         m_file.addSeparator()
         m_file.addAction(self.act_import)
         m_file.addAction(self.act_report)
-        m_file.addAction(act_report_as)
+        m_file.addAction(self.act_report_as)
         m_file.addAction(self.act_report_template)
         self.recent_menu = m_file.addMenu("Zuletzt geöffnet")
         self._update_recent_menu()
@@ -694,8 +696,8 @@ class MainWindow(QMainWindow):
     def _assembly_mode(self) -> bool:
         return self.project.analysis == "assembly" and self.project.path is not None
 
-    def _cht_file(self) -> Path:
-        d = self.project.directory
+    def _cht_file(self, directory: Path | None = None) -> Path:
+        d = directory or self.project.directory
         default = d / ("baugruppe" + cp.SUFFIX)
         if default.exists():
             return default
@@ -786,6 +788,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, problem + "\n\nBitte einen anderen Ordner wählen, z. B. "
                                  "C:\\Users\\<Name>\\CFD_Studio_Projekte.")
             return False
+        previous = self.project
         try:
             project = pm.create_project(Path(parent), name.strip())
         except pm.ProjectError as exc:
@@ -795,8 +798,25 @@ class MainWindow(QMainWindow):
         pm.save_project(project)
         self._remember(project.path)
         self._load_project_into_ui(project)
-        self.import_model(step)
+        if self.import_model(step) is False:
+            self._abandon_new_project(project, previous)
+            return False
         return True
+
+    def _abandon_new_project(self, project: pm.Project, previous: pm.Project) -> None:
+        """Anlegen abgebrochen oder gescheitert: das halbe Projekt entfernen und wieder zeigen, was vorher offen
+        war. Gelöscht wird nur der Ordner, den ``create_project`` gerade leer angelegt hat."""
+        if self.cht is not None:
+            self.cht.stop_preview()
+            self.cht._pending_setup = None
+        shutil.rmtree(project.directory, ignore_errors=True)
+        self.settings.recent_projects = [r for r in self.settings.recent_projects if r != str(project.path)]
+        self._save_settings()
+        self._update_recent_menu()
+        if previous.path is not None and previous.path.exists():
+            previous = pm.load_project(previous.path)
+        self._load_project_into_ui(previous)
+        self.stage_label.setText("Kein Projekt angelegt.")
 
     def _open_legacy_cht(self, path: Path) -> pm.Project:
         """Altes Wärmetauscher-Projekt (nur .cfdcht) → Projektdatei daneben anlegen."""
@@ -815,8 +835,13 @@ class MainWindow(QMainWindow):
         where = f" – {self.project.path}" if self.project.path else ""
         self.setWindowTitle(f"{'*' if modified else ''}{self.project.name}{where} – {APP_NAME}")
 
-    def _confirm_discard(self) -> bool:
-        if not self.modified:
+    def _has_unsaved(self) -> bool:
+        """Ungespeichertes im Projekt, auch Angaben, die erst in den Feldern der Baugruppe stehen."""
+        return bool(self.modified or (self._assembly_mode() and self.cht is not None and self.cht.unsaved()))
+
+    def _confirm_discard(self, fields: bool = True) -> bool:
+        """``fields``: auch Angaben prüfen, die erst in den Feldern der Baugruppe stehen."""
+        if not (self._has_unsaved() if fields else self.modified):
             return True
         answer = QMessageBox.question(
             self, APP_NAME, "Das Projekt wurde geändert. Änderungen speichern?",
@@ -849,6 +874,7 @@ class MainWindow(QMainWindow):
             self.cht.apply_project_setup(setup)
             self.stage_label.setText("Simulation angelegt – Ein- und Auslässe im Analysebaum festlegen.")
             return self.project
+        previous = self.project
         try:
             Path(values["folder"]).mkdir(parents=True, exist_ok=True)
             project = pm.create_project(Path(values["folder"]), values["name"])
@@ -858,8 +884,12 @@ class MainWindow(QMainWindow):
         project.comment = values.get("comment", "")
         self._remember(project.path)
         if setup.external:
-            return self._create_external(project, Path(values["step"]), setup)
-        return self._create_from_setup(project, Path(values["step"]), setup, body=values.get("body", ""))
+            made = self._create_external(project, Path(values["step"]), setup)
+        else:
+            made = self._create_from_setup(project, Path(values["step"]), setup, body=values.get("body", ""))
+        if made is None:
+            self._abandon_new_project(project, previous)
+        return made
 
     def _on_project_action(self, key: str) -> None:
         {"general": self.edit_general_settings, "template": self.create_template, "clone": self.clone_project,
@@ -875,7 +905,9 @@ class MainWindow(QMainWindow):
         if key == "study":                                # Parameterstudie gibt es für Baugruppen
             return self._assembly_mode() and self.cht is not None and self.cht.can_run(), None
         if key == "base_mesh":
-            return True, self.act_base_mesh.isChecked()
+            return self.project.path is not None, self.act_base_mesh.isChecked()
+        if key in ("general", "template", "clone"):
+            return not busy and self.project.path is not None, None
         if key == "folder":
             return self.project.path is not None, None
         if key == "delete":
@@ -1070,6 +1102,7 @@ class MainWindow(QMainWindow):
             if not dlg.exec():
                 return None
             values = dlg.values()
+        previous = self.project
         try:
             Path(values["folder"]).mkdir(parents=True, exist_ok=True)
             project = pm.create_project(Path(values["folder"]), values["name"])
@@ -1078,8 +1111,11 @@ class MainWindow(QMainWindow):
             return None
         self._remember(project.path)
         tpl = values["template"]
-        return self._create_from_setup(project, Path(values["step"]), template_setup(tpl, values["assembly"]),
+        made = self._create_from_setup(project, Path(values["step"]), template_setup(tpl, values["assembly"]),
                                        None if "general" in tpl else tpl)
+        if made is None:
+            self._abandon_new_project(project, previous)
+        return made
 
     def general_setup(self):
         """Projekteinstellungen des offenen Projekts (für Allgemeine Einstellungen und Vorlagen)."""
@@ -1323,25 +1359,33 @@ class MainWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(doc))):
             QMessageBox.information(self, APP_NAME, f"Die Anleitung liegt hier:\n{doc}")
 
-    def open_project(self, path: Path | None = None) -> None:
+    def open_project(self, path: Path | None = None, quiet: bool = False) -> bool:
+        """Liefert, ob geöffnet wurde. ``quiet`` (Stapelrechnung): Fehler auslösen statt ein Fenster zeigen."""
         if self._busy() or not self._confirm_discard():
-            return
+            return False
         if not path:
             fname, _ = QFileDialog.getOpenFileName(
                 self, "Projekt öffnen", "", f"CFD-Studio-Projekt (*{pm.SUFFIX} *{cp.SUFFIX})")
             if not fname:
-                return
+                return False
             path = Path(fname)
         try:
             if Path(path).suffix == cp.SUFFIX:
                 project = self._open_legacy_cht(Path(path))
             else:
                 project = pm.load_project(Path(path))
-        except (pm.ProjectError, OSError, ValueError, KeyError) as exc:
+            if project.analysis == "assembly":
+                settings = self._cht_file(project.path.parent)
+                if settings.exists():
+                    cp.load(settings)          # beschädigt: melden, bevor die Oberfläche umschaltet
+        except (pm.ProjectError, OSError, ValueError, KeyError, TypeError) as exc:
+            if quiet:
+                raise
             QMessageBox.critical(self, APP_NAME, f"Projekt konnte nicht geöffnet werden:\n{exc}")
-            return
+            return False
         self._remember(project.path)
         self._load_project_into_ui(project)
+        return True
 
     def _store_inputs(self) -> None:
         self.project.inlet_set = self.physics_panel.inlet_set
@@ -1359,6 +1403,11 @@ class MainWindow(QMainWindow):
     def save_project(self) -> bool:
         if self.project.path is None:
             return self.save_project_as()
+        box = QApplication.focusWidget()
+        while box is not None and not isinstance(box, QAbstractSpinBox):
+            box = box.parentWidget()
+        if box is not None:
+            box.interpretText()
         self._store_inputs()
         try:
             if self._assembly_mode() and self.cht is not None:
@@ -1371,6 +1420,10 @@ class MainWindow(QMainWindow):
         return True
 
     def save_project_as(self) -> bool:
+        if self._busy() and self.project.path is not None:      # die Rechnung schreibt weiter in den alten Ordner
+            QMessageBox.information(self, APP_NAME, "Während einer Rechnung lässt sich das Projekt nicht unter "
+                                    "anderem Namen speichern. Bitte warten, bis sie fertig ist.")
+            return False
         suggested = pm.safe_name(self.project.name) + pm.SUFFIX
         fname, _ = QFileDialog.getSaveFileName(
             self, "Projekt speichern", suggested, f"CFD-Studio-Projekt (*{pm.SUFFIX})")
@@ -1379,6 +1432,11 @@ class MainWindow(QMainWindow):
         path = Path(fname)
         if path.suffix != pm.SUFFIX:
             path = path.with_suffix(pm.SUFFIX)
+        old = self.project.path
+        if old is not None and old.exists():
+            if path.resolve() == old.resolve():
+                return self.save_project()
+            return self._copy_project_to(path)
         self.project.path = path
         self.project.name = path.stem
         ok = self.save_project()
@@ -1386,6 +1444,68 @@ class MainWindow(QMainWindow):
             self._remember(path)
             self.tree.set_project(self.project)
         return ok
+
+    def _copy_project_to(self, path: Path) -> bool:
+        """„Speichern unter“: der ganze Projektordner (Modell, Netz, Läufe) zieht in eine Kopie um. Die jetzigen
+        Eingaben stehen danach in der Kopie, das Original bleibt so, wie es zuletzt gespeichert war."""
+        from cfd_studio.ui import project_dialogs as pd
+
+        old = self.project.path
+        source = old.parent
+        folder = path.parent
+        # Liegt das Projekt in seinem eigenen Ordner, zieht alles mit; liegt es etwa direkt unter „Dokumente“,
+        # nur das, was CFD Studio selbst angelegt hat – sonst würde der ganze Ordner kopiert
+        own = source.name == pm.safe_name(old.stem) and len(list(source.glob("*" + pm.SUFFIX))) == 1
+        keep = {"baugruppe", "geometrie", "netz", "laeufe", "geometry", "mesh", "mesh_regions", "runs",
+                outputs.REPORTS, outputs.IMAGES, outputs.ANIMATIONS}
+        inside = source.resolve() in folder.resolve().parents
+        if not own and inside and folder.resolve().relative_to(source.resolve()).parts[0] not in keep:
+            inside = False                                          # fremder Unterordner: wird nicht mitkopiert
+        if folder.resolve() == source.resolve() or inside:
+            folder = source.parent / pm.safe_name(path.stem)        # eine Kopie braucht einen eigenen Ordner
+            if inside and QMessageBox.question(
+                    self, APP_NAME, "Die Kopie kann nicht im Projektordner selbst liegen. Stattdessen hier "
+                    f"speichern?\n{folder}", QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
+                return False
+        elif folder.exists() and any(folder.iterdir()):
+            folder = folder / pm.safe_name(path.stem)
+        if folder.exists() and any(folder.iterdir()):
+            QMessageBox.warning(self, APP_NAME, f"Den Ordner {folder} gibt es schon und er ist nicht leer.")
+            return False
+        problem = openfoam_path_problem(folder)
+        if problem:
+            QMessageBox.warning(self, APP_NAME, problem)
+            return False
+        skip = {old.name} | (set() if own else {f.name for f in source.iterdir()
+                                                if f.name not in keep and f.suffix != cp.SUFFIX})
+        parts = [f for f in source.iterdir() if f.name not in skip]
+        copy = pd.CopyProgress(pd.folder_bytes([f for f in parts if f.is_dir()]), self)
+        copy.dialog.setWindowTitle("Speichern unter")
+        copy.dialog.setLabelText("Projekt wird kopiert …")
+        created = False
+        try:
+            if folder.exists():
+                folder.rmdir()                                      # leer; die Kopie legt ihn neu an
+            created = True
+            copy(source, folder, skip)
+        except (pd.CopyCancelled, OSError) as exc:
+            if created:
+                shutil.rmtree(folder, ignore_errors=True)
+            if not isinstance(exc, pd.CopyCancelled):
+                QMessageBox.warning(self, APP_NAME, f"Kopieren fehlgeschlagen:\n{exc}")
+            return False
+        finally:
+            copy.close()
+        self.project.path = folder / (pm.safe_name(path.stem) + pm.SUFFIX)
+        self.project.name = path.stem
+        if self._assembly_mode() and self.cht is not None and self.cht.project is not None:
+            self.cht.project.path = folder / self.cht.project.path.name
+        if not self.save_project():
+            return False
+        self._remember(self.project.path)
+        self._load_project_into_ui(self.project)
+        self.stage_label.setText(f"Kopie angelegt: {folder}")
+        return True
 
     def _remember(self, path: Path | None) -> None:
         if path is None:
@@ -1456,7 +1576,7 @@ class MainWindow(QMainWindow):
         self.stage_label.setText(f"{Path(path).name} importiert – Flächenzuordnung prüfen")
         self._revalidate()
 
-    def import_model(self, path: Path | None = None) -> None:
+    def import_model(self, path: Path | None = None) -> bool | None:
         """„STEP importieren“: neue Projekte werden immer Baugruppen. Ein vorhandenes Einzelfluid-Projekt
         behält seine Art."""
         if self._busy():
@@ -1475,10 +1595,11 @@ class MainWindow(QMainWindow):
                 return
             path = Path(fname)
         try:
-            self._import_as_assembly(Path(path))
+            return self._import_as_assembly(Path(path))
         except (pm.ProjectError, StepImportError, OSError) as exc:
             self.stage_label.setText("Import fehlgeschlagen")
             QMessageBox.critical(self, APP_NAME, f"Import fehlgeschlagen:\n{exc}")
+            return False
 
     def _import_as_assembly(self, step: Path, body: str | None = None, merge: bool | None = None) -> bool:
         """STEP-Datei als Baugruppe importieren. ``body`` für einen einzelnen Körper: „volume“ (er ist das
@@ -1519,8 +1640,8 @@ class MainWindow(QMainWindow):
                 self.log.appendPlainText(f"Fluidvolumen aus {step.name} erzeugt: {result.volume * 1e6:.4g} cm³, "
                                          f"{result.n_openings} Öffnungen → {out.name}")
                 step = out
-        self._set_body_mode(step, single and body in ("volume", "flow"))
-        panel.import_assembly(step)
+        # erst nach der Sicherung des alten Modells festhalten, sonst ginge dessen Wahl verloren
+        panel.import_assembly(step, before=lambda: self._set_body_mode(step, single and body in ("volume", "flow")))
         return True
 
     def _set_body_mode(self, step: Path, flow_volume: bool) -> None:
@@ -2236,6 +2357,7 @@ class MainWindow(QMainWindow):
         assembly = self._assembly_mode() and self.cht is not None
         self.act_delete_project.setEnabled(not busy and self.project.path is not None)
         self.act_open_folder.setEnabled(self.project.path is not None)
+        self.act_base_mesh.setEnabled(self.project.path is not None)
         self.insert_extras.update()
         # Befehle, die es in der Betriebsart nicht gibt, stehen nicht grau herum, sondern fehlen
         self.act_curve.setVisible(not assembly)
@@ -2259,9 +2381,10 @@ class MainWindow(QMainWindow):
                 self.act_fem.setEnabled(not busy and self.cht.geo is not None and bool(
                     self.cht.project is not None and self.cht.project.runs_of()))
             self.act_report.setEnabled(not busy and self.cht.current_run is not None)
+            self.act_report_as.setEnabled(self.act_report.isEnabled())
             self.act_cancel.setEnabled(busy)
             for a in (self.act_new, self.act_new_template, self.act_open, self.act_import, self.act_general,
-                      self.act_template, self.act_clone):
+                      self.act_template, self.act_clone, self.act_save_as):
                 a.setEnabled(not busy)
             has_step = self.cht.geo is not None or bool(self.cht.project is not None and self.cht.project.step_file)
             for a in (self.act_geo_check, self.act_lids, self.act_leak):
@@ -2280,8 +2403,8 @@ class MainWindow(QMainWindow):
         self.act_curve.setEnabled(self.act_run.isEnabled())
         self.act_calc_options.setEnabled(not busy)
         self.act_cancel.setEnabled(busy)
-        for w in (self.act_new, self.act_new_template, self.act_open, self.act_import, self.physics_panel,
-                  self.mesh_panel, self.solver_panel):
+        for w in (self.act_new, self.act_new_template, self.act_open, self.act_import, self.act_save_as,
+                  self.physics_panel, self.mesh_panel, self.solver_panel):
             w.setEnabled(not busy)
         for a in (self.act_general, self.act_template, self.act_clone):
             a.setEnabled(not busy and self.project.path is not None)
@@ -3026,6 +3149,9 @@ class MainWindow(QMainWindow):
         """Ergebnisknoten Netz, Partikelstudie und Export (Einzelfluid)."""
         from cfd_studio.ui import result_export
 
+        if self.project.path is None:
+            self.stage_label.setText("Zuerst ein Projekt anlegen oder öffnen")
+            return
         if name == "mesh":
             if not (self.project.mesh_dir().exists() and self.view3d.show_mesh(self.project.mesh_dir())):
                 self.stage_label.setText("Noch kein Netz vorhanden – zuerst rechnen")
@@ -3174,6 +3300,7 @@ class MainWindow(QMainWindow):
     def _set_shown_run(self, name: str | None) -> None:
         self.shown_run = name
         self.act_report.setEnabled(name is not None)
+        self.act_report_as.setEnabled(name is not None)
         self.results.report_btn.setEnabled(name is not None)
 
     def _output_target(self) -> tuple | None:
@@ -3285,10 +3412,13 @@ class MainWindow(QMainWindow):
             path = outputs.auto_path(outputs.REPORTS, f"Bericht_{pm.safe_name(self.project.name)}", ".pdf")
         if path is None:
             default = self.project.directory / f"Bericht_{pm.safe_name(self.project.name)}_{run}.pdf"
-            fname, _ = QFileDialog.getSaveFileName(self, "Bericht speichern", str(default), "PDF (*.pdf)")
+            fname, _ = QFileDialog.getSaveFileName(self, "Bericht speichern", str(default),
+                                                   "PDF (*.pdf);;Word (*.docx)")
             if not fname:
                 return None
             path = Path(fname)
+            if path.suffix.lower() not in (".pdf", ".docx"):
+                path = path.with_suffix(".pdf")
         self.stage_label.setText("Bericht wird erstellt …")
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -3436,11 +3566,42 @@ class MainWindow(QMainWindow):
         return path is not None and Path(path).parent.resolve() == Path(folder).resolve()
 
     def _assistant_conflict(self, folder: Path) -> str | None:
-        """Assistent will in ``folder`` schreiben: nicht, solange die Oberfläche dort Ungespeichertes hat."""
-        if self.modified and self._shows_folder(folder):
+        """Assistent will in ``folder`` schreiben: nicht, solange die Oberfläche dort Ungespeichertes hat.
+        Der Assistent fragt aus seinem eigenen Thread, die Felder darf aber nur die Oberfläche lesen."""
+        unsaved = self._ask_gui(self._unsaved_before_assistant, self.modified)
+        if unsaved and self._shows_folder(folder):
             return ("In der Oberfläche gibt es ungespeicherte Änderungen an diesem Projekt – bitte dort erst "
                     "speichern (Strg+S) oder verwerfen, sonst überschreiben sich beide.")
         return None
+
+    def _ask_gui(self, func, default, timeout: float = 5.0):
+        """``func()`` im Thread der Oberfläche ausführen; antwortet sie nicht rechtzeitig, gilt ``default``."""
+        if threading.current_thread() is threading.main_thread():
+            return func()
+        result, ready = [], threading.Event()
+
+        def run():
+            try:
+                result.append(func())
+            finally:
+                ready.set()
+        QTimer.singleShot(0, self, run)
+        ready.wait(timeout)
+        return result[0] if result else default
+
+    def _unsaved_before_assistant(self) -> bool:
+        """Ungespeichertes vor einem Schritt des Assistenten; sonst den Stand der Felder merken. Er schreibt danach
+        in die Projektdatei – dass die Felder dann von ihr abweichen, ist keine Eingabe des Nutzers."""
+        unsaved = self._has_unsaved()
+        fields = self._assembly_mode() and self.cht is not None and self.cht.geo is not None
+        self._assistant_base = self.cht._input_state() if fields and not unsaved else None
+        return unsaved
+
+    def _edited_since_assistant(self) -> bool:
+        base = getattr(self, "_assistant_base", None)
+        if self.modified or not self._has_unsaved():
+            return self.modified
+        return base is None or self.cht._input_state() != base
 
     def show_assistant_project(self, path: Path, tool: str | None = None) -> str | None:
         """Projekt des KI-Assistenten nach seinem Schritt ohne Rückfrage (neu) laden.
@@ -3448,7 +3609,7 @@ class MainWindow(QMainWindow):
         if self._gui_busy():
             return ("Die Oberfläche rechnet gerade und wurde nicht neu geladen – danach über "
                     "„Projekt in Oberfläche öffnen“ anzeigen.")
-        if self.modified:
+        if self._edited_since_assistant():
             return ("Die Oberfläche hat ungespeicherte Änderungen und wurde deshalb nicht neu geladen – "
                     "speichern oder verwerfen, dann „Projekt in Oberfläche öffnen“.")
         try:
@@ -3545,6 +3706,7 @@ class MainWindow(QMainWindow):
                 cht.solver.setCurrentIndex(max(0, cht.solver.findData("openfoam")))
             if args.get("iterationen"):
                 cht.iterations.setValue(int(args["iterationen"]))
+            cht.save()              # eigene Vorgaben des Assistenten sind nichts Ungespeichertes des Nutzers
             self.start_run()
         else:
             preset = {"element_mm": args.get("element_mm") or 6.0}
@@ -3681,9 +3843,10 @@ class MainWindow(QMainWindow):
             if self.thread:
                 self.thread.quit()
                 self.thread.wait(30_000)
-        if self.cht is not None:
-            self.cht.shutdown()
-        if not self._confirm_discard():
+        # Ein nie gezeigtes oder schon geschlossenes Fenster hat niemand bedient: nichts nachzufragen
+        if not self._confirm_discard(fields=self.isVisible()):
             event.ignore()
             return
+        if self.cht is not None:
+            self.cht.shutdown()
         event.accept()
