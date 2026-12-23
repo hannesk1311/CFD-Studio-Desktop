@@ -20,6 +20,25 @@ OpenFOAM (via WSL2), including STEP import, meshing, post-processing and PDF rep
 - **Auswertung:** Schnitte, Stromlinien, Isoflächen, Berichte als PDF und Word, Export nach Excel
 - **KI-Assistent (optional):** lokal mit Ollama oder über einen eigenen API-Zugang
 
+## Beispiel: Doppelrohr-Wärmeübertrager
+
+Heißes Abgas (300 °C) strömt durch das Innenrohr, Wasser (60 °C) im Gleichstrom durch den Ringspalt. Das Abgas kühlt
+dabei auf 165 °C ab. Die Bilder zeigen Ergebnisse des mitgelieferten Beispiels, gerechnet mit dem CFD-Studio-Löser als
+Halbmodell und mit PyVista dargestellt.
+
+![Temperaturfeld im aufgeschnittenen Doppelrohr-Wärmeübertrager](docs/bilder/doppelrohr_temperatur.png)
+
+*Temperatur in Abgas, Stahl und Wasser, Blick auf die Schnittebene. Länge auf 30 % gestaucht.*
+
+![Strömungsbahnen von Wasser und Abgas](docs/bilder/doppelrohr_stroemungsbahnen.png)
+
+*Strömungsbahnen: Das Wasser wirbelt nach dem Eintritt (rechts) um das Innenrohr und beruhigt sich dann. Abgas
+einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot.*
+
+![Geschwindigkeit am Wassereintritt](docs/bilder/doppelrohr_wassereintritt.png)
+
+*Detail am Wassereintritt, unverzerrt: Geschwindigkeit des Wassers im Schnitt, Stahl grau, Abgas violett.*
+
 ## Installation
 
 **Windows 10/11 (64 Bit):**
