@@ -47,7 +47,7 @@ from cfd_studio.geometry.cad_import import (
 from cfd_studio.physics.models import FlowSettings, Issue, Severity, TurbulenceModel, has_errors
 from cfd_studio.postprocessing import calculations as calc
 from cfd_studio.solver.openfoam_manager import (
-    Backend, CaseRunner, WslBackend, is_slow_wsl_path, openfoam_path_problem,
+    Backend, CaseRunner, WindowsBackend, WslBackend, is_slow_wsl_path, openfoam_path_problem,
 )
 from cfd_studio.ui import outputs
 from cfd_studio.ui.geometry_panel import GeometryPanel
@@ -2313,6 +2313,9 @@ class MainWindow(QMainWindow):
         if isinstance(backend, WslBackend) and is_slow_wsl_path(str(self.project.directory)):
             self.log.appendPlainText("Hinweis: Das Projekt liegt auf einem Windows-Laufwerk. WSL2 rechnet "
                                      "im Linux-Dateisystem deutlich schneller.\n")
+        elif isinstance(backend, WindowsBackend) and str(self.project.directory).startswith(("\\\\", "//")):
+            self.log.appendPlainText("Hinweis: Das Projekt liegt auf einem Netzlaufwerk oder in WSL. OpenFOAM "
+                                     "direkt unter Windows rechnet auf einem Windows-Laufwerk schneller.\n")
         return CaseRunner(backend)
 
     def _start_job(self, kind: str, job, runner: CaseRunner, cores: int | None = None) -> None:

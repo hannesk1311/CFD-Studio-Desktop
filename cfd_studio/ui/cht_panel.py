@@ -4249,7 +4249,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self._start("analyze", job, CaseRunner(LocalBackend()))
 
     def _hardware(self):
-        """Hardware des Rechensystems (unter Windows: WSL2) oder None."""
+        """Hardware des Rechensystems (bei WSL2: Grenzen der VM) oder None."""
         from cfd_studio.core import resource_manager as rm
 
         try:
@@ -4277,7 +4277,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             f"Arbeitsspeicher – verfügbar sind {hw.memory_total_gb:.0f} GB"
             + (" (WSL2)" if getattr(self.backend_factory(self.settings), "distribution", None) else "") + ".\n\n"
             "Reicht der Speicher nicht, bricht snappyHexMesh nach langer Zeit ab. Abhilfe: Grundzelle größer, "
-            "Halbmodell, oder unter Windows die WSL-Speichergrenze in %UserProfile%\\.wslconfig anheben "
+            "Halbmodell, oder bei WSL2 die WSL-Speichergrenze in %UserProfile%\\.wslconfig anheben "
             "(memory=…).\n\nTrotzdem vernetzen?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         return answer == QMessageBox.Yes

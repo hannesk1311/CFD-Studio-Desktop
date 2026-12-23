@@ -4,7 +4,7 @@ Windows-Oberfläche für Strömungs- und Wärmesimulationen mit OpenFOAM: STEP-D
 setzen, vernetzen, rechnen, auswerten – ohne Linux-Terminal.
 
 *English: CFD Studio is a German-language desktop GUI for flow and conjugate heat transfer simulations with
-OpenFOAM (via WSL2), including STEP import, meshing, post-processing and PDF reports.*
+OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post-processing and PDF reports.*
 
 ![CFD Studio mit dem Beispiel Rohrbogen](docs/bilder/cfd_studio.png)
 
@@ -49,8 +49,9 @@ einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot
 1. Unter [Releases](https://github.com/hannesk1311/cfd-studio-desktop/releases/latest) die
    `CFD_Studio_Setup_….exe` laden und starten. Python ist eingebaut, Administratorrechte sind nicht nötig. Die Datei
    ist nicht signiert, Windows zeigt deshalb eine Warnung.
-2. Zum Rechnen WSL2 mit OpenFOAM einrichten:
-   [Schritt-für-Schritt-Anleitung](cfd_studio/docs/installation_windows.md).
+2. Zum Rechnen OpenFOAM einrichten, entweder in WSL2 oder direkt unter Windows (ohne Festigkeitsrechnung):
+   [Schritt-für-Schritt-Anleitung](cfd_studio/docs/installation_windows.md). Beide Wege brauchen einmalig
+   Administratorrechte.
 3. In CFD Studio unter **Extras → Systemprüfung** kontrollieren, ob alles da ist.
 
 **Aus dem Quellcode (Windows oder Linux, Python 3.12 oder neuer):**

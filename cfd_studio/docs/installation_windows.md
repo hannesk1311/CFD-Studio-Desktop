@@ -39,7 +39,7 @@ Einstellungen vornehmen. Zum Vernetzen und Rechnen fehlt noch Teil B.
 ## B – Rechnen ermöglichen: WSL2 und OpenFOAM (etwa 30 Minuten)
 
 OpenFOAM läuft unter Linux. Windows bringt dafür ein eingebautes Linux mit
-(WSL2).
+(WSL2). Es geht auch ohne WSL2, siehe Teil C.
 
 1. **Ubuntu installieren:** Startmenü → „PowerShell“ → Rechtsklick → **Als
    Administrator ausführen**, dann eingeben:
@@ -63,6 +63,29 @@ OpenFOAM läuft unter Linux. Windows bringt dafür ein eingebautes Linux mit
 3. **Prüfen:** In CFD Studio **Extras → Systemprüfung** öffnen. Alle Zeilen
    sollten grün sein. Fehlt etwas, steht in der Spalte „Behebung“ der Befehl;
    Doppelklick kopiert ihn.
+
+## C – Alternative ohne WSL2: OpenFOAM direkt unter Windows
+
+Für PCs, auf denen WSL2 nicht erlaubt oder nicht möglich ist. Beide Wege
+lassen sich nebeneinander einrichten und jederzeit umschalten.
+
+1. **OpenFOAM laden:** Auf [openfoam.com](https://www.openfoam.com) das
+   Windows-Paket (MinGW, geprüft mit v2606, etwa 200 MB) laden und
+   installieren. Der Zielordner darf **keine Leerzeichen** enthalten,
+   z. B. `C:\CFD-Studio-OpenFOAM`.
+2. **Microsoft MPI:** Das Paket bringt `msmpisetup.exe` mit (Ordner
+   `thirdParty`). Diese Installation braucht einmal Administratorrechte.
+   Ohne sie startet kein OpenFOAM-Programm, auch nicht auf einem Kern.
+3. **Umschalten:** In CFD Studio *Extras → Einstellungen →
+   Berechnungssystem* „Windows direkt (ohne WSL)“ wählen und den Ordner
+   angeben, falls er nicht gefunden wird.
+4. **Prüfen:** *Extras → Systemprüfung*.
+
+Die Einstellung „Automatisch“ nimmt WSL2, wenn dort ein Linux eingerichtet
+ist, sonst OpenFOAM direkt unter Windows. Projekte sind zwischen beiden
+Wegen austauschbar.
+
+**Einschränkung:** Festigkeitsrechnungen (CalculiX) brauchen weiterhin WSL2.
 
 ## Tipps
 

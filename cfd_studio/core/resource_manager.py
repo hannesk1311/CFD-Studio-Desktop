@@ -86,6 +86,28 @@ def _windows_physical_cores() -> int | None:
         return None
 
 
+def _windows_memory() -> tuple[float, float] | None:
+    """(gesamt, verfügbar) in GB unter Windows, sonst None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = MemoryStatus()
+        st.dwLength = ctypes.sizeof(MemoryStatus)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return st.ullTotalPhys / 1024 ** 3, st.ullAvailPhys / 1024 ** 3
+    except Exception:  # noqa: BLE001 – unbekannt
+        pass
+    return None
+
+
 def detect_local_hardware() -> Hardware:
     try:
         lscpu = subprocess.run(["lscpu"], capture_output=True, text=True, check=True).stdout
@@ -96,7 +118,7 @@ def detect_local_hardware() -> Hardware:
     try:
         total, avail = parse_meminfo(Path("/proc/meminfo").read_text())
     except OSError:
-        total = avail = 0.0
+        total, avail = _windows_memory() or (0.0, 0.0)
     return Hardware(model, cores, logical, total, avail)
 
 
@@ -133,19 +155,8 @@ def available_memory_gb() -> float | None:
     GlobalMemoryStatusEx); None, wenn unbekannt."""
     try:
         if os.name == "nt":
-            import ctypes
-
-            class MemoryStatus(ctypes.Structure):
-                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
-            st = MemoryStatus()
-            st.dwLength = ctypes.sizeof(MemoryStatus)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-                return st.ullAvailPhys / 1024 ** 3
-            return None
+            memory = _windows_memory()
+            return memory[1] if memory else None
         _total, avail = parse_meminfo(Path("/proc/meminfo").read_text())
         return avail or None
     except Exception:  # noqa: BLE001 – unbekannt

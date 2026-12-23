@@ -29,7 +29,7 @@ Gesamtprogramm gilt dann zusätzlich die AGPL-Anforderung zur Nutzung über ein 
 
 ## Getrennt installiert
 
-OpenFOAM (GPL-3.0-or-later) und CalculiX (GPL-2.0-or-later) installiert der Nutzer selbst in WSL2. CFD Studio startet sie
+OpenFOAM (GPL-3.0-or-later) und CalculiX (GPL-2.0-or-later) installiert der Nutzer selbst in WSL2, OpenFOAM wahlweise direkt unter Windows. CFD Studio startet sie
 als eigene Programme.
 
 ## Daten

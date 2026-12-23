@@ -1,8 +1,8 @@
 """Systemprüfung (Projektplan Phase 9, „Prüfassistent“).
 
 Prüft Schritt für Schritt, ob alles für eine Rechnung vorhanden ist, und
-nennt bei Fehlern den Befehl zur Behebung. Unter Windows wird über WSL2
-geprüft, unter Linux lokal.
+nennt bei Fehlern den Befehl zur Behebung. Unter Windows wird je nach
+Einstellung WSL2 oder OpenFOAM direkt unter Windows geprüft, unter Linux lokal.
 
 Aufruf an der Kommandozeile: ``python -m cfd_studio.core.system_check``
 """
@@ -16,11 +16,21 @@ import sys
 import tempfile
 from dataclasses import dataclass
 
-from cfd_studio.app.config import AppSettings, BackendUnavailable, create_backend
-from cfd_studio.solver.openfoam_manager import NO_WINDOW, WslBackend, pick_distribution
+from cfd_studio.app.config import AppSettings, BackendUnavailable, backend_kind, create_backend
+from cfd_studio.solver.openfoam_manager import (
+    NO_WINDOW, WindowsBackend, WslBackend, find_msmpi, openfoam_path_problem, pick_distribution,
+)
 
 ESI_INSTALL = ("curl -s https://dl.openfoam.com/add-debian-repo.sh | sudo bash && "
                "sudo apt-get install -y openfoam2506-default")
+WINDOWS_INSTALL = ("OpenFOAM für Windows von https://www.openfoam.com laden und den Ordner unter "
+                   "Extras → Einstellungen angeben")
+MSMPI_INSTALL = ("Microsoft MPI 10 (64 Bit) installieren – das Installationsprogramm msmpisetup.exe liegt dem "
+                 "OpenFOAM-Paket für Windows bei (Ordner thirdParty)")
+TOOLS = (("simpleFoam", "Solver"), ("chtMultiRegionSimpleFoam", "Solver Wärmeübertragung"),
+         ("blockMesh", "Hintergrundnetz"), ("snappyHexMesh", "Vernetzung"),
+         ("surfaceFeatureExtract", "Kantenerkennung"), ("checkMesh", "Netzprüfung"),
+         ("decomposePar", "Parallelrechnung"))
 PACKAGES = [("PySide6", "Oberfläche"), ("numpy", "Rechenkern"), ("pyvista", "3D-Ansicht"),
             ("pyvistaqt", "3D-Ansicht interaktiv"), ("gmsh", "STEP-Import"),
             ("reportlab", "PDF-Bericht"), ("matplotlib", "Diagramme im Bericht")]
@@ -35,9 +45,9 @@ class CheckItem:
     optional: bool = False
 
 
-def _run(cmd: list[str], timeout: int = 60) -> tuple[int, str]:
+def _run(cmd: list[str], timeout: int = 60, **options) -> tuple[int, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, **NO_WINDOW)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, **NO_WINDOW, **options)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return -1, str(exc)
     raw = r.stdout + r.stderr
@@ -129,11 +139,54 @@ def check_wsl(distribution: str) -> list[CheckItem]:
     return items
 
 
+def check_windows_openfoam(backend: WindowsBackend) -> list[CheckItem]:
+    """OpenFOAM direkt unter Windows: Programme vorhanden und wirklich startbar (DLLs), auch mit MPI."""
+    from pathlib import Path
+
+    from cfd_studio.core.resource_manager import detect_local_hardware
+    from cfd_studio.solver.openfoam_manager import exit_reason
+
+    items = [CheckItem("OpenFOAM direkt unter Windows", True, f"Version {backend.version}, {backend.install_dir}")]
+    if openfoam_path_problem(backend.install_dir):
+        items.append(CheckItem("OpenFOAM-Ordner", False, f"enthält Leerzeichen: {backend.install_dir}",
+                               "OpenFOAM in einen Ordner ohne Leerzeichen legen, z. B. C:\\CFD-Studio-OpenFOAM"))
+    mpi = find_msmpi(Path(backend.install_dir))
+    items.append(CheckItem("Microsoft MPI (64 Bit)", mpi is not None,
+                           "nicht gefunden – ohne msmpi.dll startet kein OpenFOAM-Programm" if mpi is None
+                           else mpi or "installiert", "" if mpi is not None else MSMPI_INSTALL))
+    if mpi is None:
+        return items
+    with tempfile.TemporaryDirectory(prefix="cfdstudio_check_") as tmp:
+        options = backend.popen_options(Path(tmp))
+        for tool, purpose in TOOLS:
+            exe = backend.program(tool)
+            if exe is None:
+                items.append(CheckItem(tool, False, f"fehlt ({purpose})", WINDOWS_INSTALL))
+                continue
+            rc, out = _run([exe, "-help"], **options)
+            items.append(CheckItem(tool, rc == 0, exe if rc == 0 else f"startet nicht (Code {rc}){exit_reason(rc)}",
+                                   "" if rc == 0 else WINDOWS_INSTALL))
+        mpiexec, tool = backend.program("mpiexec"), backend.program("blockMesh")
+        rc, out = _run([mpiexec, "-n", "2", tool, "-help"], **options) if mpiexec and tool else (-1, "mpiexec fehlt")
+        items.append(CheckItem("mpiexec", rc == 0, mpiexec if rc == 0 else f"Parallelrechnung: {out[-160:]}",
+                               "" if rc == 0 else MSMPI_INSTALL))
+    items.append(CheckItem("CalculiX (ccx)", False, "Festigkeitsrechnung geht bisher nur mit WSL2",
+                           "Dafür unter Extras → Einstellungen als Berechnungssystem WSL2 wählen", optional=True))
+    hw = detect_local_hardware()
+    if hw.memory_total_gb:
+        items.append(CheckItem("Arbeitsspeicher für OpenFOAM", hw.memory_total_gb >= 4.0,
+                               f"{hw.memory_total_gb:.1f} GB gesamt, {hw.memory_available_gb:.1f} GB frei"))
+    return items
+
+
 def check_openfoam(settings: AppSettings) -> list[CheckItem]:
     try:
         backend = create_backend(settings)
     except BackendUnavailable as exc:
-        return [CheckItem("OpenFOAM", False, str(exc), ESI_INSTALL)]
+        return [CheckItem("OpenFOAM", False, str(exc),
+                          WINDOWS_INSTALL if settings.backend == "windows" else ESI_INSTALL)]
+    if isinstance(backend, WindowsBackend):
+        return check_windows_openfoam(backend)
     items = []
     with tempfile.TemporaryDirectory(prefix="cfdstudio_check_") as tmp:
         cwd = "/tmp" if isinstance(backend, WslBackend) else tmp
@@ -183,7 +236,7 @@ def check_openfoam(settings: AppSettings) -> list[CheckItem]:
 def run_all(settings: AppSettings | None = None) -> list[CheckItem]:
     settings = settings or AppSettings()
     items = check_windows() + check_packages()
-    wsl = check_wsl(settings.wsl_distribution)
+    wsl = check_wsl(settings.wsl_distribution) if backend_kind(settings) == "wsl" else []
     items += wsl
     if all(i.ok for i in wsl):
         items += check_openfoam(settings)

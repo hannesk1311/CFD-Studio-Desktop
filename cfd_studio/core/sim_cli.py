@@ -356,7 +356,8 @@ def cmd_antwort(a):
 
 
 def runner():
-    """OpenFOAM-Backend wie in der Oberfläche: Einstellungen des Programms, unter Windows WSL2."""
+    """OpenFOAM-Backend wie in der Oberfläche: Einstellungen des Programms (unter Windows WSL2 oder
+    OpenFOAM direkt unter Windows)."""
     from cfd_studio.app.config import BackendUnavailable, create_backend, load_settings
     from cfd_studio.solver.openfoam_manager import CaseRunner, openfoam_path_problem
     folder = next((Path(x) for x in sys.argv[2:3]), Path.cwd()).resolve()
@@ -367,11 +368,13 @@ def runner():
         backend = create_backend(load_settings())
     except BackendUnavailable as e:
         sys.exit(f"Fehler: {e}")
-    if sys.platform == "win32":
+    from cfd_studio.solver.openfoam_manager import WslBackend
+    if sys.platform == "win32" and isinstance(backend, WslBackend):
         from cfd_studio.solver.openfoam_manager import wsl_distributions
         if not wsl_distributions():
             sys.exit("Fehler: WSL2 mit Ubuntu und OpenFOAM wurde nicht gefunden. Vernetzen und OpenFOAM brauchen "
-                     "WSL2 (Installation siehe README, Schritt WSL/OpenFOAM).")
+                     "WSL2 (Installation siehe README, Schritt WSL/OpenFOAM) oder OpenFOAM direkt unter Windows "
+                     "(Ordner unter Extras → Einstellungen angeben).")
     return CaseRunner(backend)
 
 

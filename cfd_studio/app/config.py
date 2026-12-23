@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from cfd_studio.solver.openfoam_manager import (
-    Backend, LocalBackend, WslBackend, detect_local_backend,
+    Backend, LocalBackend, WslBackend, detect_local_backend, detect_windows_openfoam,
 )
 
 APP_NAME = "CFD Studio"
@@ -26,7 +26,8 @@ def settings_path() -> Path:
 
 @dataclass
 class AppSettings:
-    backend: str = "auto"                      # auto | local | wsl
+    backend: str = "auto"                      # auto | local | wsl | windows
+    windows_openfoam_dir: str = ""             # OpenFOAM direkt unter Windows; leer = automatisch suchen
     wsl_distribution: str = "Ubuntu-24.04"
     wsl_bashrc: str = "/usr/lib/openfoam/openfoam2506/etc/bashrc"
     local_bashrc: str = ""                     # leer = automatisch suchen
@@ -76,11 +77,33 @@ class BackendUnavailable(RuntimeError):
     pass
 
 
+def backend_kind(settings: AppSettings) -> str:
+    """Berechnungssystem auflösen: ``local``, ``wsl`` oder ``windows``.
+
+    ``auto`` unter Windows: WSL2, wenn dort eine Linux-Distribution installiert ist, sonst OpenFOAM direkt
+    unter Windows, falls vorhanden. Fehlt beides, bleibt es bei WSL2 (Meldungen und Systemprüfung dazu)."""
+    if settings.backend != "auto":
+        return settings.backend
+    if sys.platform != "win32":
+        return "local"
+    from cfd_studio.solver.openfoam_manager import wsl_distributions
+
+    if not wsl_distributions() and detect_windows_openfoam(settings.windows_openfoam_dir):
+        return "windows"
+    return "wsl"
+
+
 def create_backend(settings: AppSettings) -> Backend:
-    """Backend gemäß Einstellungen. Unter Windows bedeutet ``auto`` WSL2."""
-    kind = settings.backend
-    if kind == "auto":
-        kind = "wsl" if sys.platform == "win32" else "local"
+    """Backend gemäß Einstellungen, siehe :func:`backend_kind`."""
+    kind = backend_kind(settings)
+    if kind == "windows":
+        windows = detect_windows_openfoam(settings.windows_openfoam_dir)
+        if windows is None:
+            where = settings.windows_openfoam_dir or "an den üblichen Stellen"
+            raise BackendUnavailable(
+                f"OpenFOAM für Windows wurde nicht gefunden ({where}). Den Ordner unter "
+                "Extras → Einstellungen angeben oder dort WSL2 wählen.")
+        return windows
     if kind == "wsl":
         from cfd_studio.solver.openfoam_manager import pick_distribution, wsl_distributions
 

@@ -34,6 +34,10 @@ Schlage keine Schritte vor, die Sicherheitsfunktionen abschalten (Virenschutz, F
 - Voraussetzungen: Windows 10 64-Bit ab Version 2004 (Build 19041, besser 22H2) oder Windows 11,
   Virtualisierung im BIOS/UEFI eingeschaltet (Intel VT-x bzw. AMD SVM), empfohlen 16 GB RAM oder mehr.
 
+- Ohne WSL: Extras → Einstellungen → Berechnungssystem „Windows direkt (ohne WSL)“ nutzt das
+  OpenFOAM-Paket für Windows (v2606, MinGW) von openfoam.com. Es braucht die 64-Bit-msmpi.dll von
+  Microsoft MPI, einen Ordner ohne Leerzeichen und kann keine Festigkeitsrechnung (CalculiX nur in WSL2).
+
 ## Übliche Einrichtung
 1. Setup.exe ausführen (Warnung „Unbekannter Herausgeber“: Weitere Informationen → Trotzdem ausführen).
 2. PowerShell als Administrator: `wsl --install -d Ubuntu-24.04` (auf älterem Windows 10:
@@ -45,6 +49,8 @@ Schlage keine Schritte vor, die Sicherheitsfunktionen abschalten (Virenschutz, F
    `[wsl2]` und `memory=24GB` (etwa 75 % des RAM), danach `wsl --shutdown`.
 
 ## Bekannte Fehler und Ursachen
+- Windows direkt, Code 3221225781 (0xC0000135): msmpi.dll fehlt – Microsoft MPI installieren.
+- Windows direkt, Code 3221225595 (0xC000007B): 32-Bit- statt 64-Bit-Fassung der msmpi.dll.
 - „HCS_E_HYPERV_NOT_INSTALLED“ / „Virtual Machine Platform“: Virtualisierung im BIOS einschalten
   bzw. Windows-Features „Virtual Machine Platform“ und „Windows-Subsystem für Linux“ aktivieren.
 - „Ungültiger Verteilungsname“: altes WSL – `wsl --update`, dann `--web-download` verwenden.

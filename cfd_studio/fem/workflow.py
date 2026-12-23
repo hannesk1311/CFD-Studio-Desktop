@@ -234,6 +234,9 @@ def run_fem(case: FemCase, work: Path, runner, say=print, threads: int = 4,
             body_names: dict[str, str] | None = None,
             progress: tuple[float, float] | None = None, haz: np.ndarray | None = None) -> FemSummary:
     """Eingabedatei schreiben, CalculiX starten, Ergebnis auswerten (``work``: Arbeitsordner)."""
+    problem = getattr(getattr(runner, "backend", None), "ccx_problem", None)
+    if problem is not None:                      # OpenFOAM direkt unter Windows: dort gibt es kein CalculiX
+        raise FemError(problem())
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     info = write_deck(case, work / f"{JOB}.inp")

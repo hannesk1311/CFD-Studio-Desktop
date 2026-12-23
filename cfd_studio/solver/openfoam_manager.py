@@ -12,6 +12,8 @@ Backends:
 * :class:`WslBackend` – Windows-Host, OpenFOAM in einer WSL2-Distribution.
   Fälle sollten im Linux-Dateisystem liegen (``/home/...``), nicht unter
   ``/mnt/c`` – dort ist die Datei-Ein-/Ausgabe um ein Vielfaches langsamer.
+* :class:`WindowsBackend` – OpenFOAM direkt unter Windows (MinGW-Paket von
+  openfoam.com), ohne WSL. Umgebung und Arbeitsordner setzt das Backend selbst.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
@@ -53,19 +56,37 @@ STAGNATION_WINDOW = 300
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
+# OpenFOAM übernimmt eine Dateiänderung nur, wenn der neue Zeitstempel um mehr als ``fileModificationSkew``
+# (v2606: 5 s) nach dem alten liegt. Wer in den ersten Sekunden einer Rechnung speichert, wird sonst ignoriert.
+MODIFICATION_SKEW = 11
+
+
 def request_write_now(case_dir: Path) -> bool:
     """Laufenden Solver anweisen, den aktuellen Stand zu schreiben und zu enden
-    (``runTimeModifiable`` liest controlDict während der Rechnung neu)."""
+    (``runTimeModifiable`` liest controlDict während der Rechnung neu).
+
+    Die Datei wird als Ganzes ausgetauscht: Liest der Löser sie halb geschrieben, bricht er ab."""
     ctrl = Path(case_dir) / "system" / "controlDict"
+    tmp = ctrl.with_name("controlDict.neu")
     try:
         text = ctrl.read_text(encoding="utf-8")
         new = re.sub(r"stopAt\s+\w+;", "stopAt          writeNow;", text)
         if new == text:
             return False
-        ctrl.write_text(new, encoding="utf-8", newline="\n")
-        return True
+        stamp = max(time.time(), ctrl.stat().st_mtime + MODIFICATION_SKEW)
+        tmp.write_text(new, encoding="utf-8", newline="\n")
+        os.utime(tmp, (stamp, stamp))
+        for attempt in range(40):
+            try:
+                os.replace(tmp, ctrl)
+                return True
+            except PermissionError:          # Windows: der Löser liest die Datei gerade
+                if attempt == 39:
+                    raise
+                time.sleep(0.05)
     except OSError:
-        return False
+        tmp.unlink(missing_ok=True)
+    return False
 
 
 def exit_reason(rc) -> str:
@@ -79,8 +100,18 @@ def exit_reason(rc) -> str:
         137: " – zu wenig Arbeitsspeicher (von Linux beendet). WSL mehr Speicher geben (Startmenü „CFD Studio – "
              "WSL-Speicher einstellen“) oder Grundzelle größer wählen",
     }
+    windows = {
+        0xC0000135: " – eine Programmbibliothek (DLL) fehlt, meist msmpi.dll von Microsoft MPI. "
+                    "Extras → Systemprüfung zeigt, was fehlt",
+        0xC000007B: " – eine Programmbibliothek (DLL) passt nicht, meist die 32-Bit-Fassung der msmpi.dll "
+                    "statt der 64-Bit-Fassung",
+        0xC0000005: " – das Programm ist abgestürzt (Speicherzugriffsfehler)",
+        0xC0000017: " – zu wenig Arbeitsspeicher. Grundzelle größer wählen",
+        0xC000012D: " – zu wenig Arbeitsspeicher. Grundzelle größer wählen",
+        0xC000013A: " – von außen beendet. Einfach erneut starten",
+    }
     try:
-        return reasons.get(abs(int(rc)), "")
+        return windows.get(int(rc) & 0xFFFFFFFF) or reasons.get(abs(int(rc)), "")
     except (TypeError, ValueError):
         return ""
 
@@ -235,6 +266,140 @@ class WslBackend:
         return ["mpirun", "--oversubscribe", "-np", str(n_processes)]
 
 
+@dataclass
+class WindowsBackend:
+    """OpenFOAM direkt unter Windows (MinGW-Paket von openfoam.com), ohne WSL.
+
+    ``install_dir`` ist der Ordner ``OpenFOAM-v2606``, ``mpi_dir`` der Ordner mit ``mpiexec.exe`` und
+    der 64-Bit-``msmpi.dll``. Auch die Programme auf einem Kern brauchen diese DLL. ``mpi_dir`` leer:
+    Microsoft MPI ist installiert, die DLL liegt im Windows-Systemordner.
+    """
+
+    install_dir: str
+    mpi_dir: str = ""
+    dialect: Dialect = Dialect.ESI
+
+    @property
+    def version(self) -> str:
+        return Path(self.install_dir).name.removeprefix("OpenFOAM-")
+
+    def environment(self) -> dict[str, str]:
+        root = Path(self.install_dir)
+        windows = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        dirs = [p / sub for p in sorted((root / "platforms").glob("win64*")) for sub in ("bin", "lib")]
+        # Nur eigene Ordner und Windows: DLLs gleichen Namens aus anderen Programmen stören sonst
+        dirs += [Path(self.mpi_dir)] if self.mpi_dir else []
+        dirs += [windows / "System32", windows]
+        # Von einem MSYS-/OpenFOAM-Fenster geerbte Variablen würden auf eine andere Installation zeigen
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("WM_", "FOAM_")) and
+               k.upper() not in ("PATH", "HOME")}
+        env.update(WM_PROJECT="OpenFOAM", WM_PROJECT_VERSION=self.version, WM_PROJECT_DIR=str(root),
+                   HOME=str(root.parent), FOAM_SIGFPE="1", PATH=os.pathsep.join(map(str, dirs)))
+        return env
+
+    def popen_options(self, case_dir: Path) -> dict:
+        """Zusätzliche Angaben für ``subprocess``: Umgebung und Arbeitsordner."""
+        return {"env": self.environment(), "cwd": str(case_dir)}
+
+    def program(self, name: str) -> str | None:
+        """Voller Pfad eines OpenFOAM-Programms bzw. von mpiexec."""
+        return shutil.which(name, path=self.environment()["PATH"])
+
+    def command(self, case_dir: Path, args: list[str]) -> list[str]:
+        exe = self.program(args[0])
+        if exe is None:
+            raise OpenFOAMError(f"Das Programm {args[0]} fehlt in der OpenFOAM-Installation "
+                                f"{self.install_dir}. Extras → Systemprüfung zeigt, was fehlt.")
+        return [exe, *args[1:]]
+
+    def terminate(self, case_dir: Path, proc: subprocess.Popen) -> None:
+        # /T: auch die von mpiexec gestarteten Teilprozesse
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                       check=False, timeout=30, **NO_WINDOW)
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    def solver_command(self) -> list[str]:
+        return default_solver_command(self.dialect)
+
+    def mpirun(self, n_processes: int) -> list[str]:
+        return ["mpiexec", "-n", str(n_processes)]
+
+    def ccx_problem(self) -> str:
+        return ("Die Festigkeitsrechnung braucht CalculiX, und das läuft bisher nur in WSL2. Dafür unter "
+                "Extras → Einstellungen als Berechnungssystem „WSL2“ wählen.")
+
+
+def popen_options(backend, case_dir: Path) -> dict:
+    """Umgebung und Arbeitsordner, falls das Backend sie vorgibt (nur Windows direkt)."""
+    get = getattr(backend, "popen_options", None)
+    return get(case_dir) if get else {}
+
+
+def find_openfoam_dir(folder: str | Path) -> Path | None:
+    """Ordner ``OpenFOAM-v…`` mit Windows-Programmen in ``folder`` (oder ``folder`` selbst), neueste zuerst."""
+    base = Path(folder)
+    found = [base]
+    for pattern in ("OpenFOAM-v*", "msys64/home/ofuser/OpenFOAM/OpenFOAM-v*",
+                    "*/msys64/home/ofuser/OpenFOAM/OpenFOAM-v*"):
+        try:
+            found += sorted(base.glob(pattern), reverse=True)
+        except OSError:
+            pass
+    return next((d for d in found if any(d.glob("platforms/win64*/bin/blockMesh.exe"))), None)
+
+
+def is_64bit_dll(path: Path) -> bool:
+    """Ist die Windows-Datei eine 64-Bit-Fassung (x64)?"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        return head[pe:pe + 4] == b"PE\0\0" and head[pe + 4:pe + 6] == b"\x64\x86"
+    except (OSError, IndexError):
+        return False
+
+
+def find_msmpi(openfoam_dir: Path) -> str | None:
+    """Ordner mit Microsoft MPI: neben OpenFOAM mitgeliefert (Unterordner ``msmpi``) oder installiert.
+    "" = installiert, aber ohne eigenen Ordner für die DLL nötig; None = nicht gefunden."""
+    for parent in [openfoam_dir, *list(openfoam_dir.parents)[:6]]:
+        d = parent / "msmpi"
+        if (d / "mpiexec.exe").is_file() and is_64bit_dll(d / "msmpi.dll"):
+            return str(d)
+    system_dll = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msmpi.dll"
+    if not is_64bit_dll(system_dll):
+        return None
+    candidates = [os.environ.get("MSMPI_BIN", ""),
+                  str(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft MPI" / "Bin")]
+    return next((c for c in candidates if c and (Path(c) / "mpiexec.exe").is_file()), "")
+
+
+def windows_openfoam_folders() -> list[Path]:
+    """Ordner, in denen OpenFOAM für Windows üblicherweise liegt."""
+    out = []
+    if os.environ.get("LOCALAPPDATA"):
+        out.append(Path(os.environ["LOCALAPPDATA"]) / "CFD-Studio-OpenFOAM")
+    out.append(Path(os.environ.get("SystemDrive", "C:") + "/") / "CFD-Studio-OpenFOAM")
+    for var in ("APPDATA", "LOCALAPPDATA", "ProgramFiles"):      # Installationsprogramm von openfoam.com
+        if os.environ.get(var):
+            out.append(Path(os.environ[var]) / "ESI-OpenCFD" / "OpenFOAM")
+    return out
+
+
+def detect_windows_openfoam(folder: str = "") -> WindowsBackend | None:
+    """OpenFOAM für Windows im angegebenen Ordner, sonst an den üblichen Stellen suchen."""
+    if sys.platform != "win32":
+        return None
+    for base in ([Path(folder)] if folder else windows_openfoam_folders()):
+        found = find_openfoam_dir(base)
+        if found is not None:
+            return WindowsBackend(str(found), find_msmpi(found) or "")
+    return None
+
+
 def wsl_distributions() -> list[str]:
     """Installierte WSL-Distributionen (leer, wenn WSL fehlt oder nicht unter Windows)."""
     if sys.platform != "win32":
@@ -351,6 +516,7 @@ class CaseRunner:
                 self._proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", bufsize=1, **NO_WINDOW,
+                    **popen_options(self.backend, case_dir),
                 )
             assert self._proc.stdout is not None
             for line in self._proc.stdout:

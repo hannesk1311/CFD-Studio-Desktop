@@ -34,7 +34,8 @@ class SystemCheckDialog(QDialog):
         hdr.setSectionResizeMode(2, QHeaderView.Stretch)
         lay.addWidget(self.table, 1)
         lay.addWidget(info_label(
-            "Unter Windows rechnet CFD Studio in WSL2 (Ubuntu). Befehle in der Spalte „Behebung“ "
+            "Unter Windows rechnet CFD Studio in WSL2 (Ubuntu) oder mit OpenFOAM direkt unter Windows, "
+            "je nach Extras → Einstellungen. Befehle in der Spalte „Behebung“ "
             "lassen sich mit Doppelklick kopieren und im Ubuntu-Fenster bzw. in der PowerShell "
             "einfügen."))
         buttons = QDialogButtonBox(QDialogButtonBox.Close)

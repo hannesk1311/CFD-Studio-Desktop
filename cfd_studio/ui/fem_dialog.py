@@ -222,7 +222,8 @@ class FemDialog(QDialog):
 
     @staticmethod
     def _ccx_hint() -> QWidget:
-        lab = QLabel("Braucht CalculiX (ccx) im selben Linux wie OpenFOAM (WSL). Einmalig installieren im "
+        lab = QLabel("Braucht CalculiX (ccx) im selben Linux wie OpenFOAM (WSL). Mit OpenFOAM direkt unter "
+                     "Windows geht die Festigkeitsrechnung nicht. Einmalig installieren im "
                      "Ubuntu-Fenster: <code>sudo apt-get update &amp;&amp; sudo apt-get install -y calculix-ccx</code>"
                      " – Prüfen unter Extras → Systemprüfung.")
         lab.setWordWrap(True)
