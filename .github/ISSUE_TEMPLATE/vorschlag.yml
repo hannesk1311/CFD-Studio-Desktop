@@ -1,0 +1,17 @@
+name: Vorschlag machen
+description: Eine Funktion fehlt oder könnte besser sein
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: aufgabe
+    attributes:
+      label: Welche Aufgabe willst du lösen?
+      description: Kurz aus der Praxis, z. B. „Druckverlust eines Verteilers mit 12 Abgängen vergleichen“.
+    validations:
+      required: true
+  - type: textarea
+    id: vorschlag
+    attributes:
+      label: Wie sollte CFD Studio dabei helfen?
+    validations:
+      required: true

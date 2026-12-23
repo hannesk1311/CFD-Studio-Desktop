@@ -41,6 +41,9 @@ einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot
 
 ## Installation
 
+> **Der erste Release ist in Vorbereitung.** Bis dahin gibt es noch keine Setup-Datei zum Herunterladen, und CFD
+> Studio lässt sich nur aus dem Quellcode starten.
+
 **Windows 10/11 (64 Bit):**
 
 1. Unter [Releases](https://github.com/hannesk1311/cfd-studio-desktop/releases/latest) die
@@ -82,14 +85,21 @@ Auszug aus der [Validierung](cfd_studio/docs/validierung.md):
 - API-Schlüssel für den KI-Assistenten stehen im Klartext in den Benutzereinstellungen.
 - `cfd_studio_api.py` ist eine lokale Schnittstelle ohne Anmeldung. Nicht ins Netz stellen.
 
+## Rückmeldung
+
+Erfahrungen aus der Praxis helfen am meisten, besonders Vergleiche mit Messwerten oder anderen Programmen.
+
+- **Fehler oder Vorschlag:** [neues Issue anlegen](https://github.com/hannesk1311/CFD-Studio-Desktop/issues/new/choose),
+  gern auch auf Englisch.
+- Issues sind öffentlich. Hänge Modelle nur an, wenn sie öffentlich sein dürfen.
+
 ## Entwicklung
 
     cd cfd_studio
     pytest
 
 Tests, die OpenFOAM oder CalculiX brauchen, werden ohne diese Programme übersprungen. Den Aufbau des Codes beschreibt
-[cfd_studio/README.md](cfd_studio/README.md). Fehler und Vorschläge bitte als Issue melden. Beispielmodelle nur
-anhängen, wenn sie öffentlich sein dürfen.
+[cfd_studio/README.md](cfd_studio/README.md).
 
 ## Lizenz
 
