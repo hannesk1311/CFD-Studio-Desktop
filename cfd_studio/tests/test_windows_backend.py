@@ -68,7 +68,8 @@ def test_environment_is_isolated(install, monkeypatch):
     assert env["WM_PROJECT_DIR"] == str(install) and env["WM_PROJECT_VERSION"] == "v2606"
 
 
-def test_mpi_call_and_missing_program(install, tmp_path):
+def test_mpi_call_and_missing_program(install, tmp_path, monkeypatch):
+    monkeypatch.setattr(om.shutil, "which", lambda name, path=None: None)   # Windows-Suche gibt es unter Linux nicht
     b = om.detect_windows_openfoam(str(install))
     assert b.mpirun(4) == ["mpiexec", "-n", "4"]
     with pytest.raises(om.OpenFOAMError, match="gibtsNicht fehlt"):
