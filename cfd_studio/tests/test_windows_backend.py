@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -179,3 +180,88 @@ def test_cancel_kills_child_processes(tmp_path):
     out = subprocess.run(["tasklist", "/FI", f"PID eq {child}", "/NH"], capture_output=True, text=True,
                          encoding="ascii", errors="replace").stdout
     assert str(child) not in out
+
+
+@only_windows
+def test_children_end_when_program_dies(tmp_path):
+    """Stürzt CFD Studio ab, dürfen die Löser nicht unsichtbar weiterrechnen."""
+    inner = ("import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+             "print(p.pid,flush=True); time.sleep(60)")
+    host = ("import os,subprocess,sys; from cfd_studio.solver import openfoam_manager as om;"
+            f"p=subprocess.Popen([sys.executable,'-c',{inner!r}],stdout=subprocess.PIPE,text=True);"
+            "om.WindowsBackend('C:/x/OpenFOAM-v2606').started(p); assert p.cfd_job;"
+            "print(p.pid,p.stdout.readline().strip(),flush=True); os._exit(1)")
+    code = f"import sys; sys.path[:0]={[str(Path(om.__file__).parents[2])]!r}; " + host
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    pids = out.stdout.split()
+    assert len(pids) == 2, out.stderr
+    time.sleep(1)
+    listing = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True, encoding="ascii",
+                             errors="replace").stdout
+    assert not [p for p in pids if f'"{p}"' in listing]
+
+
+def test_cancel_between_check_and_start_is_not_lost(tmp_path):
+    class Late:
+        def command(self, case_dir, args):
+            runner.cancel()                     # Abbruch genau vor dem Start
+            return [sys.executable, "-c", "import time; time.sleep(30)"]
+    runner = om.CaseRunner(Late())
+    t0 = time.monotonic()
+    with pytest.raises(om.Cancelled):
+        runner.run_step(tmp_path, ["x"], "x")
+    assert time.monotonic() - t0 < 10
+
+
+def test_path_problems_are_reported_before_start(install):
+    b = om.WindowsBackend(str(install))
+    assert b.path_problem("C:/CFD/Rohrströmung/run-1") is None
+    assert "Leerzeichen" in b.path_problem("C:/CFD Projekte/run-1")
+    assert "zu lang" in b.path_problem("C:/" + "a" * 200)
+
+
+@only_windows
+def test_path_outside_windows_charset_is_reported():
+    assert "中" in om.WindowsBackend("C:/x/OpenFOAM-v2606").path_problem("C:/CFD/Rohr_中")
+
+
+def test_failure_text_shows_cause_not_only_mpi_block():
+    mpi = "\njob aborted:\n[ranks] message\n\n[0] application aborted\naborting MPI_COMM_WORLD, error 1\n"
+    text = om.failure_text("simpleFoam", 1, "Time = 1\n[0] --> FOAM FATAL IO ERROR:\n[0] Unexpected EOF\n" + mpi)
+    assert "Unexpected EOF" in text and "Time = 1" not in text
+    crash = ("Time = 7\n\njob aborted:\n[ranks] message\n\n[0] process exited without calling finalize\n\n"
+             "---- error analysis -----\n\n[0] on PC\nsimpleFoam ended prematurely and may have crashed. "
+             "exit code 3\n")
+    text = om.failure_text("simpleFoam", 4294967293, crash)
+    assert "Rechenfehler" in text and "Time = 7" in text
+    assert "WSL" in om.failure_text("simpleFoam", 9, "x")          # Linux unverändert
+
+
+def test_second_save_click_keeps_state(tmp_path, monkeypatch):
+    (tmp_path / "system").mkdir()
+    (tmp_path / "system" / "controlDict").write_text("stopAt          endTime;\n", encoding="utf-8", newline="\n")
+    r = om.CaseRunner(object())
+    r._case_dir = tmp_path
+    monkeypatch.setattr(r, "solver_running", lambda: True)
+    assert r.stop_and_save() and r.stop_and_save()
+
+
+def _state(root, t, cut=False, missing=()):
+    for region, names in {"gas": ("T", "p", "U"), "wand": ("T", "p")}.items():
+        for name in names:
+            if (region, name) not in missing:
+                f = root / str(t) / region / name
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("1 2 3" if cut else "1 2 3\n// *** //\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("damage", [{"cut": True}, {"missing": [("wand", "p")]}])
+def test_resume_skips_half_written_state(tmp_path, damage):
+    from cfd_studio.core.cht_workflow import drop_incomplete_times, of_resume_state
+    for i in range(2):
+        for t in (0, 10, 20):
+            _state(tmp_path / f"processor{i}", t)
+        _state(tmp_path / f"processor{i}", 30, **(damage if i else {}))
+    assert of_resume_state(tmp_path) == (2, 20.0)
+    drop_incomplete_times(tmp_path, 20.0)
+    assert sorted(p.name for p in (tmp_path / "processor0").iterdir()) == ["0", "10", "20"]

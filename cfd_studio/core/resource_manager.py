@@ -86,6 +86,18 @@ def _windows_physical_cores() -> int | None:
         return None
 
 
+def _windows_cpu_name() -> str:
+    if sys.platform != "win32":
+        return ""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+    except (OSError, ImportError):
+        return ""
+
+
 def _windows_memory() -> tuple[float, float] | None:
     """(gesamt, verfügbar) in GB unter Windows, sonst None."""
     if os.name != "nt":
@@ -114,7 +126,7 @@ def detect_local_hardware() -> Hardware:
         model, cores, logical = parse_lscpu(lscpu)
     except (OSError, subprocess.CalledProcessError):
         logical = os.cpu_count() or 1
-        model, cores = "unbekannt", _windows_physical_cores() or logical
+        model, cores = _windows_cpu_name() or "unbekannt", _windows_physical_cores() or logical
     try:
         total, avail = parse_meminfo(Path("/proc/meminfo").read_text())
     except OSError:

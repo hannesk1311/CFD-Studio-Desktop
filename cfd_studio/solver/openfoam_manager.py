@@ -89,6 +89,15 @@ def request_write_now(case_dir: Path) -> bool:
     return False
 
 
+def write_now_requested(case_dir: Path) -> bool:
+    """Wurde „speichern und enden“ schon in die controlDict eingetragen?"""
+    try:
+        text = (Path(case_dir) / "system" / "controlDict").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return re.search(r"stopAt\s+writeNow;", text) is not None
+
+
 def exit_reason(rc) -> str:
     """Verständlicher Grund für typische Rückgabewerte (Linux-Signale über WSL)."""
     reasons = {
@@ -109,11 +118,32 @@ def exit_reason(rc) -> str:
         0xC0000017: " – zu wenig Arbeitsspeicher. Grundzelle größer wählen",
         0xC000012D: " – zu wenig Arbeitsspeicher. Grundzelle größer wählen",
         0xC000013A: " – von außen beendet. Einfach erneut starten",
+        3: " – Rechenfehler im Löser (z. B. Teilen durch null), meist weil die Rechnung divergiert. "
+           "Netz feiner wählen und Randbedingungen prüfen",
     }
     try:
         return windows.get(int(rc) & 0xFFFFFFFF) or reasons.get(abs(int(rc)), "")
     except (TypeError, ValueError):
         return ""
+
+
+def failure_text(name: str, rc: int, log: str, n_lines: int = 15) -> str:
+    """Meldung zu einem fehlgeschlagenen Schritt: Grund und die Zeilen, in denen die Ursache steht.
+
+    Mit Microsoft MPI steht am Ende nur „job aborted“, die Ursache weiter oben."""
+    lines = log.strip().splitlines()
+    end = next((i for i, s in enumerate(lines) if s.startswith("job aborted")), len(lines))
+    code = re.search(r"without calling finalize.*?exit code (-?\d+)", "\n".join(lines[end:]), re.S)
+    fatal = next((i for i, s in enumerate(lines) if "FOAM FATAL" in s), None)
+    if fatal is not None:
+        # parallel schreiben alle Prozesse durcheinander: „[0]“ und Leerzeilen weglassen
+        part = [s for s in (re.sub(r"^\[\d+\]\s*", "", x) for x in lines[fatal:end]) if s.strip()][:n_lines + 5]
+    else:
+        part = (lines[:end] or lines)[-n_lines:]
+        if end < len(lines) and end > 0:
+            part += lines[end:][-6:]
+    reason = exit_reason(code.group(1)) if code else ""
+    return f"{name} beendet mit Code {rc}{reason or exit_reason(rc)}:\n" + "\n".join(part)
 
 
 class OpenFOAMError(RuntimeError):
@@ -266,6 +296,76 @@ class WslBackend:
         return ["mpirun", "--oversubscribe", "-np", str(n_processes)]
 
 
+class _WindowsJob:
+    """Windows-Auftragsobjekt: Alle Teilprozesse enden mit, auch wenn CFD Studio abstürzt.
+
+    Ohne das rechnen die von mpiexec gestarteten Löser nach einem Absturz unsichtbar weiter."""
+
+    KILL_ON_CLOSE = 0x2000
+
+    def __init__(self, proc: subprocess.Popen):
+        import ctypes
+        from ctypes import wintypes
+
+        self._k = k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                ctypes.c_void_p]
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                        ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", wintypes.DWORD),
+                        ("f", ctypes.c_size_t), ("g", wintypes.DWORD), ("h", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("m", ctypes.c_size_t * 4)]
+
+        class Accounting(ctypes.Structure):
+            _fields_ = [("times", ctypes.c_int64 * 4), ("faults", wintypes.DWORD), ("total", wintypes.DWORD),
+                        ("active", wintypes.DWORD), ("terminated", wintypes.DWORD)]
+
+        self._ctypes, self._accounting = ctypes, Accounting
+        self._handle = k.CreateJobObjectW(None, None)
+        info = Extended()
+        info.basic.LimitFlags = self.KILL_ON_CLOSE
+        if not (self._handle and
+                k.SetInformationJobObject(self._handle, 9, ctypes.byref(info), ctypes.sizeof(info)) and
+                k.AssignProcessToJobObject(self._handle, int(proc._handle))):
+            code = ctypes.get_last_error()
+            self.close()
+            raise OSError(f"Auftragsobjekt nicht möglich (Windows-Fehler {code})")
+
+    def active(self) -> int:
+        info = self._accounting()
+        ok = self._k.QueryInformationJobObject(self._handle, 1, self._ctypes.byref(info),
+                                               self._ctypes.sizeof(info), None)
+        return info.active if ok else 0
+
+    def terminate(self, timeout: float = 20.0) -> None:
+        """Alle Prozesse beenden und warten, bis sie wirklich weg sind (Dateien wieder frei)."""
+        self._k.TerminateJobObject(self._handle, 1)
+        end = time.monotonic() + timeout
+        while self.active() and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def close(self) -> None:
+        handle, self._handle = getattr(self, "_handle", None), None
+        if handle:
+            self._k.CloseHandle(handle)
+
+    __del__ = close
+
+
+# Windows: klassische Pfadgrenze 260 Zeichen je Datei. Innerhalb eines Falls kommen bis etwa 80 Zeichen dazu
+# (processorN, Zeitordner, Bereichs- und Auswertungsnamen).
+WINDOWS_MAX_CASE_PATH = 170
+
+
 @dataclass
 class WindowsBackend:
     """OpenFOAM direkt unter Windows (MinGW-Paket von openfoam.com), ohne WSL.
@@ -278,6 +378,32 @@ class WindowsBackend:
     install_dir: str
     mpi_dir: str = ""
     dialect: Dialect = Dialect.ESI
+
+    encoding = "mbcs"                   # OpenFOAM schreibt Umlaute in Pfaden im Windows-Zeichensatz
+
+    def started(self, proc: subprocess.Popen) -> None:
+        """Gleich nach dem Start aufgerufen: Prozessbaum an CFD Studio binden."""
+        try:
+            proc.cfd_job = _WindowsJob(proc)
+        except (OSError, AttributeError):       # schon beendet oder nicht erlaubt: dann ohne
+            proc.cfd_job = None
+
+    def path_problem(self, case_dir: Path | str) -> str | None:
+        """Pfade, an denen OpenFOAM für Windows scheitert, vorher verständlich melden."""
+        text = str(case_dir)
+        problem = openfoam_path_problem(text)
+        if problem:
+            return problem
+        advice = "Bitte das Projekt in einem kurzen Ordner speichern, z. B. C:\\CFD\\Projekte."
+        if len(text) > WINDOWS_MAX_CASE_PATH:
+            return (f"Der Pfad ist zu lang für OpenFOAM unter Windows ({len(text)} Zeichen, höchstens "
+                    f"{WINDOWS_MAX_CASE_PATH}):\n{text}\n\n{advice}")
+        if sys.platform == "win32":
+            bad = sorted({c for c in text if not _in_ansi(c)})
+            if bad:
+                return (f"Der Pfad enthält Zeichen, die OpenFOAM unter Windows nicht lesen kann ({', '.join(bad)}):"
+                        f"\n{text}\n\n{advice}")
+        return None
 
     @property
     def version(self) -> str:
@@ -313,7 +439,15 @@ class WindowsBackend:
         return [exe, *args[1:]]
 
     def terminate(self, case_dir: Path, proc: subprocess.Popen) -> None:
+        job = getattr(proc, "cfd_job", None)
+        if job is not None:
+            job.terminate()
         # /T: auch die von mpiexec gestarteten Teilprozesse
+        if proc.poll() is None:
+            self._taskkill(proc)
+
+    @staticmethod
+    def _taskkill(proc: subprocess.Popen) -> None:
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
                        check=False, timeout=30, **NO_WINDOW)
         try:
@@ -330,6 +464,16 @@ class WindowsBackend:
     def ccx_problem(self) -> str:
         return ("Die Festigkeitsrechnung braucht CalculiX, und das läuft bisher nur in WSL2. Dafür unter "
                 "Extras → Einstellungen als Berechnungssystem „WSL2“ wählen.")
+
+
+def _in_ansi(char: str) -> bool:
+    """Gibt es das Zeichen im Windows-Zeichensatz dieses Rechners?"""
+    try:
+        return char.encode("mbcs", "strict").decode("mbcs") == char
+    except UnicodeError:
+        return False
+    except LookupError:                 # Zeichensatz „mbcs“ gibt es nur unter Windows
+        return True
 
 
 def popen_options(backend, case_dir: Path) -> dict:
@@ -482,7 +626,9 @@ class CaseRunner:
             return any([c.stop_and_save() for c in self.children if c.solver_running()])
         with self._lock:
             case_dir = self._case_dir
-        ok = bool(case_dir is not None and request_write_now(case_dir))
+        # schon angefordert (zweiter Klick, Ziel gerade erreicht): nicht als „läuft nicht“ melden,
+        # sonst würde stattdessen abgebrochen und der Stand ginge verloren
+        ok = bool(case_dir is not None and (request_write_now(case_dir) or write_now_requested(case_dir)))
         if ok:
             self._user_stop = True
         return ok
@@ -507,17 +653,26 @@ class CaseRunner:
         if self._cancelled.is_set():
             raise Cancelled("Berechnung wurde abgebrochen")
         case_dir = Path(case_dir)
+        path_problem = getattr(self.backend, "path_problem", None)
+        problem = path_problem(case_dir) if path_problem else None
+        if problem:
+            raise OpenFOAMError(problem)
         cmd = self.backend.command(case_dir, args)
         log_path = case_dir / f"log.{log_name}"
         with open(log_path, "w", encoding="utf-8") as log:
             with self._lock:
+                if self._cancelled.is_set():        # Abbruch kam zwischen Prüfung und Start
+                    raise Cancelled("Berechnung wurde abgebrochen")
                 self._case_dir = case_dir
                 self._step = log_name
                 self._proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, encoding="utf-8", errors="replace", bufsize=1, **NO_WINDOW,
-                    **popen_options(self.backend, case_dir),
+                    text=True, encoding=getattr(self.backend, "encoding", "utf-8"), errors="replace", bufsize=1,
+                    **NO_WINDOW, **popen_options(self.backend, case_dir),
                 )
+                started = getattr(self.backend, "started", None)
+                if started:
+                    started(self._proc)
             assert self._proc.stdout is not None
             for line in self._proc.stdout:
                 log.write(line)
@@ -529,8 +684,7 @@ class CaseRunner:
         if self._cancelled.is_set():
             raise Cancelled("Berechnung wurde abgebrochen")
         if check and rc != 0:
-            tail = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-15:]
-            raise OpenFOAMError(f"{args[0]} beendet mit Code {rc}{exit_reason(rc)}:\n" + "\n".join(tail))
+            raise OpenFOAMError(failure_text(args[0], rc, log_path.read_text(encoding="utf-8", errors="replace")))
         return StepResult(cmd, rc, log_path)
 
     def run_pipe(
@@ -632,8 +786,8 @@ class CaseRunner:
         if log.fatal_error:
             raise OpenFOAMError(f"Solver abgebrochen:\n{log.fatal_error}")
         if result.returncode != 0:
-            raise OpenFOAMError(f"Solver beendet mit Code {result.returncode}{exit_reason(result.returncode)} – "
-                                "siehe log.solver")
+            text = result.log_path.read_text(encoding="utf-8", errors="replace")
+            raise OpenFOAMError(failure_text("Solver", result.returncode, text) + "\n\nMehr dazu in log.solver")
         if n_processes > 1:
             # alle verbliebenen Zwischenstände (purgeWrite) für die Zielgrößen-Bewertung
             self.run_step(case_dir, ["reconstructPar"], "reconstructPar", on_line)

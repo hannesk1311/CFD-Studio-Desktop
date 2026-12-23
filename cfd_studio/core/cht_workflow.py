@@ -2385,17 +2385,50 @@ def of_resume_state(case_dir: Path) -> tuple[int, float] | None:
     if run_diverged(case_dir):
         return None
 
-    def last(d: Path) -> float | None:
-        try:
-            return max((t for t, _ in foam_io.time_directories(d) if t > 0), default=None)
-        except OSError:
-            return None
     procs = sorted(case_dir.glob("processor[0-9]*"))
-    if procs:
-        t = last(procs[0])
-        return (len(procs), t) if t is not None else None
-    t = last(case_dir) if case_dir.is_dir() else None
-    return (1, t) if t is not None and (case_dir / "system" / "controlDict").exists() else None
+    if not procs and not (case_dir / "system" / "controlDict").exists():
+        return None
+    dirs = [_time_folders(d) for d in procs or [case_dir]]
+    for t in sorted(set.intersection(*(set(d) for d in dirs)), reverse=True):
+        if all(_time_complete(d[t], root / "0") for d, root in zip(dirs, procs or [case_dir])):
+            return max(len(procs), 1), t
+    return None
+
+
+def _time_folders(d: Path) -> dict[float, Path]:
+    try:
+        return {t: Path(p) for t, p in foam_io.time_directories(d) if t > 0}
+    except OSError:
+        return {}
+
+
+RESTART_FIELDS = {"T", "p", "p_rgh", "U", "k", "omega", "epsilon", "nut", "alphat"}
+
+
+def _time_complete(folder: Path, start: Path) -> bool:
+    """Ist der Zwischenstand vollständig geschrieben? (Abbruch mitten im Schreiben: Dateien fehlen oder sind
+    abgeschnitten.) Maßstab sind die Felder im Startordner ``0``; OpenFOAM beendet jede Datei mit ``// *** //``."""
+    needed = {p.relative_to(start) for p in start.glob("*/*") if p.name in RESTART_FIELDS} if start.is_dir() else set()
+    optional = {p.relative_to(folder) for p in [*folder.glob("*/phi"), folder / "uniform" / "time"] if p.is_file()}
+    for rel in needed | optional:
+        try:
+            with open(folder / rel, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 200))
+                if not f.read().rstrip().endswith(b"* //"):
+                    return False
+        except OSError:
+            return False
+    return True
+
+
+def drop_incomplete_times(case_dir: Path, t_resume: float) -> None:
+    """Halb geschriebene Zwischenstände nach ``t_resume`` entfernen, sonst startet OpenFOAM von dort."""
+    case_dir = Path(case_dir)
+    for d in sorted(case_dir.glob("processor[0-9]*")) or [case_dir]:
+        for t, folder in _time_folders(d).items():
+            if t > t_resume:
+                shutil.rmtree(folder)
 
 
 COND_SOURCES_FILE = "kondensation_quellen.npz"
@@ -2522,6 +2555,7 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
     resume = state is not None
     if resume:
         n_processes = state[0]
+        drop_incomplete_times(case_dir, state[1])
         say(f"CFD Studio: Fortsetzen ab Iteration {state[1]:g} ({n_processes} Prozess"
             f"{'e' if n_processes > 1 else ''}) …\n")
     for r in ([] if resume else setup.region_names):
@@ -2649,6 +2683,10 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
             pass
     from cfd_studio.solver.cht_case import gas_properties
 
+    if counter["it"] < 10 and not any(_fo_value(case_dir, f.name, f"{f.name}_{end}") for f in setup.fluids
+                                      for end in ("inlet", "outlet")):
+        raise RuntimeError("Die Rechnung wurde beendet, bevor es Messwerte gab (erst nach etwa 10 Iterationen). "
+                           "Der Stand ist gespeichert: Rechnung fortsetzen.")
     for f in setup.fluids:
         t_in, p_in = (_fo_value(case_dir, f.name, f"{f.name}_inlet") + [math.nan, math.nan])[:2]
         t_out, p_out = (_fo_value(case_dir, f.name, f"{f.name}_outlet") + [math.nan, math.nan])[:2]
