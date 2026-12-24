@@ -23,8 +23,8 @@ OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post
 ## Beispiel: Doppelrohr-Wärmeübertrager
 
 Heißes Abgas (300 °C) strömt durch das Innenrohr, Wasser (60 °C) im Gleichstrom durch den Ringspalt. Das Abgas kühlt
-dabei auf 165 °C ab. Die Bilder zeigen Ergebnisse des mitgelieferten Beispiels, gerechnet mit dem CFD-Studio-Löser als
-Halbmodell und mit PyVista dargestellt.
+dabei auf 165 °C ab. Die Bilder zeigen das mitgelieferte Beispiel als Halbmodell mit einem feineren Netz (rund 621.000
+Zellen), gerechnet mit OpenFOAM (`chtMultiRegionSimpleFoam`) und dargestellt mit PyVista.
 
 ![Temperaturfeld im aufgeschnittenen Doppelrohr-Wärmeübertrager](docs/bilder/doppelrohr_temperatur.png)
 
