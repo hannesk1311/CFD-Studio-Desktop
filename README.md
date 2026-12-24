@@ -26,7 +26,7 @@ Heißes Abgas (300 °C, 144 kg/h) strömt durch 19 Stahlrohre, Wasser (60 °C, 1
 Umlenkbleche lenken das Wasser quer über die Rohre, insgesamt fließen beide im Gegenstrom. Das Abgas kühlt auf rund
 155 °C ab, das Wasser erwärmt sich um etwa 7 K. Übertragen werden rund 6 kW.
 
-Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`), dargestellt mit PyVista.
+Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`).
 
 ![Rohrbündel-Wärmeübertrager im Längsschnitt: Temperatur von Abgas und Stahl, Stromlinien des Wassers im Mantel](docs/bilder/rohrbuendel_stromlinien.png)
 
@@ -74,7 +74,6 @@ Auszug aus der [Validierung](cfd_studio/docs/validierung.md):
 | Rohr laminar, Re ≈ 1000, Δp/L | 32,55 Pa/m | Hagen-Poiseuille 32,06 Pa/m | +1,5 % |
 | Rohr turbulent, Re ≈ 50 000, Δp/L | 213,4 Pa/m | Colebrook 208,7 Pa/m | +2,2 % |
 | 90°-Bogen DN50, Verlustbeiwert | 0,234 | Rennels & Hudson 0,250 / Idelchik 0,221 | −6,4 % / +5,9 % |
-| Doppelrohr-Wärmetauscher, Wärmestrom | 568 W | ε-NTU mit Rippenwirkung 548 W | +3,6 % |
 
 ## Bekannte Grenzen
 
@@ -83,7 +82,8 @@ Auszug aus der [Validierung](cfd_studio/docs/validierung.md):
 - OpenFOAM verträgt keine Leerzeichen in Pfaden.
 - Oberfläche und Dokumentation gibt es nur auf Deutsch.
 - API-Schlüssel für den KI-Assistenten stehen im Klartext in den Benutzereinstellungen.
-- `cfd_studio_api.py` ist eine lokale Schnittstelle ohne Anmeldung. Nicht ins Netz stellen.
+- Die lokale Web-Schnittstelle zum Fernsteuern (`cfd_studio_api.py`) hat keine Anmeldung. Nur lokal nutzen, nicht ins
+  Netz stellen.
 
 ## Rückmeldung
 
