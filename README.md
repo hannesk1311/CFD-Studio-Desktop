@@ -41,9 +41,6 @@ einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot
 
 ## Installation
 
-> **Der erste Release ist in Vorbereitung.** Bis dahin gibt es noch keine Setup-Datei zum Herunterladen, und CFD
-> Studio lässt sich nur aus dem Quellcode starten.
-
 **Windows 10/11 (64 Bit):**
 
 1. Unter [Releases](https://github.com/hannesk1311/cfd-studio-desktop/releases/latest) die
