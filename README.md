@@ -19,6 +19,7 @@ OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post
 - **Festigkeit nach CFD:** Wärmespannungen mit CalculiX aus den berechneten Temperaturen
 - **Auswertung:** Schnitte, Stromlinien, Isoflächen, Berichte als PDF und Word, Export nach Excel
 - **KI-Assistent (optional):** lokal mit Ollama oder über einen eigenen API-Zugang
+- **Von außen steuerbar:** über Claude Code, eigene Skripte oder andere Programme
 
 ## Beispiel: Rohrbündel-Wärmeübertrager
 
@@ -64,6 +65,32 @@ ein, das Wasser unten rechts ein und oben links aus. Über 70 °C bleibt die Far
 
 Zum Einstieg: **Hilfe → Beispielprojekt öffnen (90°-Rohrbogen)** und
 [Erste Schritte](cfd_studio/docs/erste_schritte.md).
+
+## Mit Claude Code und anderen Programmen nutzen
+
+CFD Studio ist darauf ausgelegt, auch von außen bedient zu werden. Bei Wärmetauschern und Baugruppen läuft der
+ganze Ablauf vom STEP-Import bis zum Bericht ohne Oberfläche, und jeder Schritt gibt seine Ergebnisse als lesbaren Text
+aus. So kann ein KI-Agent oder ein eigenes Skript eine Simulation aufsetzen, rechnen und auswerten.
+
+- **Claude Code:** Der Skill `cfd-simulation` liegt bei. Öffne den Programmordner in Claude Code und schreibe zum
+  Beispiel: *„Rechne diese STEP-Datei: Abgas 300 °C, 144 kg/h, Wasser 60 °C, 12 l/min.“* Claude führt dich durch
+  Werkstoffe, Randbedingungen, Netz und Rechnung und fragt nach, wenn Angaben fehlen.
+- **Andere KI-Agenten:** [Anweisungen und Wissen](docs/copilot_agent) für einen eigenen Agenten, etwa in Microsoft
+  Copilot, liegen ebenfalls bei.
+- **Skripte und Kommandozeile:** Alle Schritte gibt es als Befehle, zum Beispiel für Fallstudien oder Rechnungen über
+  Nacht:
+
+      python -m cfd_studio.core.sim_cli neu projekt waermetauscher.step
+      python -m cfd_studio.core.sim_cli setup projekt randbedingungen.json
+      python -m cfd_studio.core.sim_cli netz projekt
+      python -m cfd_studio.core.sim_cli rechnen projekt --openfoam
+      python -m cfd_studio.core.sim_cli bericht projekt --pdf bericht.pdf
+
+- **Eigene Programme:** `cfd_studio_api.py` stellt die wichtigsten Schritte als lokale Web-Schnittstelle bereit (STEP
+  hochladen, einrichten, rechnen, Status abfragen). Dafür zusätzlich `pip install fastapi uvicorn python-multipart`.
+
+Projekte, die so entstehen, lassen sich danach in der Oberfläche öffnen und weiterbearbeiten. Prüfe Randbedingungen und
+Ergebnisse auch dann selbst, wenn ein KI-Agent sie eingetragen hat.
 
 ## Wie genau ist es?
 
