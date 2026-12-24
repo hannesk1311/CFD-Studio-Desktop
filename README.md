@@ -6,7 +6,7 @@ setzen, vernetzen, rechnen, auswerten – ohne Linux-Terminal.
 *English: CFD Studio is a German-language desktop GUI for flow and conjugate heat transfer simulations with
 OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post-processing and PDF reports.*
 
-![CFD Studio mit dem Beispiel Rohrbogen](docs/bilder/cfd_studio.png)
+![CFD Studio mit dem Beispiel Rohrbündel-Wärmeübertrager: Temperatur im Längsschnitt, je Fluid eine Farbskala](docs/bilder/cfd_studio.png)
 
 > **Stand: 0.1.0, in Entwicklung.** Die Ergebnisse sind eine Entwicklungshilfe und kein Nachweis nach Norm. Prüfe sie
 > immer mit Handrechnung, Netzstudie oder Messung, bevor du dich darauf verlässt.
@@ -28,18 +28,18 @@ Umlenkbleche lenken das Wasser quer über die Rohre, insgesamt fließen beide im
 
 Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`), dargestellt mit PyVista.
 
-![Rohrbündel-Wärmeübertrager im Schnitt: Abgas in den Rohren, Strömungsbahnen des Wassers im Mantel](docs/bilder/rohrbuendel_stroemung.png)
+![Rohrbündel-Wärmeübertrager im Längsschnitt: Temperatur von Abgas und Stahl, Stromlinien des Wassers im Mantel](docs/bilder/rohrbuendel_stromlinien.png)
 
-*Abgastemperatur in den Rohren und Strömungsbahnen des Wassers. Das Abgas tritt links ein, das Wasser unten rechts ein
-und oben links aus. Über 0,3 m/s bleibt die Farbe des Wassers gleich.*
+*Temperatur von Abgas und Stahl im Schnitt, dazu die Stromlinien des Wassers um die Umlenkbleche. Das Abgas tritt links
+ein, das Wasser unten rechts ein und oben links aus. Über 70 °C bleibt die Farbe des Wassers gleich.*
 
-![Temperaturfeld im aufgeschnittenen Rohrbündel-Wärmeübertrager](docs/bilder/rohrbuendel_temperatur.png)
+![Vier Querschnitte durch das Rohrbündel mit der Temperatur von Abgas, Stahl und Wasser](docs/bilder/rohrbuendel_querschnitte.png)
 
-*Temperatur in Abgas, Stahl und Wasser.*
+*Temperatur in vier Querschnitten: Das Abgas kühlt von links nach rechts ab.*
 
-![Temperatur des Wassers in den Kammern zwischen den Umlenkblechen](docs/bilder/rohrbuendel_wassertemperatur.png)
+![Druck von Abgas und Wasser im Längsschnitt](docs/bilder/rohrbuendel_druck.png)
 
-*Das Wasser erwärmt sich von Kammer zu Kammer (eigene Farbskala; über 70 °C bleibt die Farbe gleich).*
+*Druck im Längsschnitt, bezogen auf den kleinsten Wert je Fluid.*
 
 ## Installation
 
