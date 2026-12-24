@@ -42,8 +42,8 @@ Der Lauf endet erst, wenn auch die Wärmebilanz von Kühlseite und Bauteilen auf
 ### Voraussetzungen
 
 - **OpenFOAM direkt unter Windows** (v2606): Die Bibliothek liegt fertig bei, es ist nichts weiter nötig.
-  Stand der Prüfung: In zwei von fünf Vergleichsfällen stimmen die Ergebnisse mit denen aus WSL2 überein, die
-  übrigen drei sind noch nicht zu Ende gerechnet. Wichtige Ergebnisse deshalb mit WSL2 gegenrechnen.
+  Stand der Prüfung: In allen fünf Vergleichsfällen (ebener Kanal, auch mit Wasserkühlung, feinem Netz und
+  2 Kernen) stimmen Kondensat, Wärmeströme und Austrittstemperaturen mit denen aus WSL2 überein.
 - **OpenFOAM in WSL2 oder Linux** (openfoam.com) mit Compiler: `wmake`, `g++`, `make`. Die Bibliothek wird beim ersten
   Lauf übersetzt und danach wiederverwendet. Fehlt etwas, nennt die Meldung den Befehl zum Nachinstallieren;
   auch **Extras → Systemprüfung** zeigt es an.
