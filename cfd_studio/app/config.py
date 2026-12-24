@@ -13,7 +13,7 @@ from cfd_studio.solver.openfoam_manager import (
 )
 
 APP_NAME = "CFD Studio"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 
 
 def settings_path() -> Path:

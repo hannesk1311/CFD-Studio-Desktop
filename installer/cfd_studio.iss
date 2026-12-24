@@ -5,7 +5,7 @@
 ; (cfd_studio\tools\openfoam_windows.py). WSL2 ist eine Alternative dazu: Extras → Einstellungen.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.1.1"
 #endif
 #define MyAppName "CFD Studio"
 

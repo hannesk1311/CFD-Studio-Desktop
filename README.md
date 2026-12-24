@@ -8,7 +8,7 @@ OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post
 
 ![CFD Studio mit dem Beispiel Rohrbündel-Wärmeübertrager: Temperatur im Längsschnitt, je Fluid eine Farbskala](docs/bilder/cfd_studio.png)
 
-> **Stand: 0.1.0, in Entwicklung.** Die Ergebnisse sind eine Entwicklungshilfe und kein Nachweis nach Norm. Prüfe sie
+> **Stand: 0.1.1, in Entwicklung.** Die Ergebnisse sind eine Entwicklungshilfe und kein Nachweis nach Norm. Prüfe sie
 > immer mit Handrechnung, Netzstudie oder Messung, bevor du dich darauf verlässt.
 
 ## Was es kann
