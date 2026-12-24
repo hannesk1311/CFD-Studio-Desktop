@@ -1,5 +1,5 @@
 """Befehle und Auswahlmenüs wie in SolidWorks Flow Simulation – eine Stelle für die Befehlsleiste und für
-„Extras ▸ Flow Simulation“.
+„Extras ▸ Alle Befehle“.
 
 Nichts wird hier neu gebaut: jeder Eintrag ruft eine vorhandene Funktion des Hauptfensters oder der Baugruppe.
 Was es in der Betriebsart (Baugruppe oder ein Fluid) nicht gibt, fehlt; was gerade nicht geht (keine
@@ -46,7 +46,7 @@ class FlowCommands:
 
         self.components = command("Komponenten&steuerung …", "components",
                                   lambda: w.cht.exclude_from_simulation(),
-                                  "Bauteile von der Simulation ausschließen (zurückholen: Geometrie prüfen)")
+                                  "Bauteile von der Simulation ausschließen oder zurückholen")
         self.domain = command("&Berechnungsraum …", "domain", self.open_domain,
                               "Quader des Rechengebiets ansehen")
         self.global_mesh = command("&Globales Netz …", "mesh", self.open_global_mesh,
@@ -409,9 +409,9 @@ class FlowCommands:
         ]
 
     def flow_menu(self) -> QMenu:
-        """„Extras ▸ Flow Simulation“, gegliedert wie in SolidWorks."""
+        """„Extras ▸ Alle Befehle“: die Befehle der Leiste als Menü."""
         w = self.window
-        menu = QMenu("&Flow Simulation", w)
+        menu = QMenu("&Alle Befehle", w)
         menu.addMenu(self.dynamic("extras_project", self.fill_project_full, "&Projekt"))
         menu.addSeparator()
         menu.addMenu(self.dynamic("extras_insert", self.fill_insert_all, "&Einfügen"))

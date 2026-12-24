@@ -18,7 +18,7 @@ Kondensat, das abgeführt werden muss.
 
    Beides steht im Abschnitt *Kondensation*.
 
-## Grenzen
+## CFD-Studio-Löser
 
 Wärme- und Stoffübergang werden nach Chilton-Colburn gerechnet. Der
 Dampfgehalt im Gas wird nicht abgereichert, das Kondensat fällt eher etwas
@@ -26,19 +26,54 @@ zu hoch aus.
 
 ## Kondensation mit OpenFOAM
 
-OpenFOAM `chtMultiRegionSimpleFoam` kennt keine Wandkondensation. Ist **Kondensation rechnen** an und
-als Löser **OpenFOAM** gewählt, geht CFD Studio so vor:
+OpenFOAM `chtMultiRegionSimpleFoam` kennt von sich aus keine Wandkondensation. CFD Studio bringt dafür eine
+eigene kleine Bibliothek mit. Sie rechnet im selben Lauf:
 
-1. Ein Vorlauf mit dem **CFD-Studio-Löser** rechnet Kondensatmenge und Verdampfungswärme je Wandfläche.
-2. OpenFOAM bekommt diese Wärme als **Wärmequellen** in den an die Gasseite grenzenden Festkörperzellen
-   (gebündelt zu höchstens 40 Zonen je Festkörper), dazu die Startwerte aus dem Vorlauf.
-3. In der Zusammenfassung gibt das Gas die Verdampfungswärme zusätzlich ab, die Energiebilanz schließt
-   damit wie beim eigenen Löser. Kondensatmenge und Fläche stammen aus dem Vorlauf.
+- den Transport des Wasserdampfs im Gas, der Dampfgehalt nimmt also entlang des Wegs ab,
+- an jeder Gaswand mit Festkörper dahinter den Kondensatstrom aus dem örtlichen Wärmeübergang
+  (Lewis-Analogie) und der Sättigung bei der Wandtemperatur,
+- den entsprechenden Entzug von Dampfmasse an der Wand,
+- die Verdampfungswärme, die in den Festkörper geht (nicht ins Gas).
 
-Die Verdampfungswärme ist dabei fest vorgegeben, sie reagiert nicht auf die Wandtemperatur, die OpenFOAM
-selbst ausrechnet. Für Kondensatmenge und Wärmeleistung ist der Fehler klein, solange beide Löser
-ähnliche Wandtemperaturen liefern.
+Der CFD-Studio-Löser rechnet dabei nicht mit. Startwerte kommen aus einem früheren OpenFOAM-Lauf oder aus einem
+kurzen Vorlauf, in dem OpenFOAM nur die Strömung rechnet. Sobald die Strömung steht, folgen die Temperaturen schneller.
+Der Lauf endet erst, wenn auch die Wärmebilanz von Kühlseite und Bauteilen aufgeht.
 
-**Reines Wasser/Dampf** (Dampfkondensator, Verdampfer) mit einem echten Zweiphasen-Löser ist noch nicht
-eingebaut. Der OpenFOAM-Löser `chtMultiRegionTwoPhaseEulerFoam` kennt nur Gase als reinen Stoff und
-passt für Abgas mit CO₂/N₂ nicht.
+### Voraussetzungen
+
+- **OpenFOAM direkt unter Windows** (v2606): Die Bibliothek liegt fertig bei, es ist nichts weiter nötig.
+  Stand der Prüfung: In zwei von fünf Vergleichsfällen stimmen die Ergebnisse mit denen aus WSL2 überein, die
+  übrigen drei sind noch nicht zu Ende gerechnet. Wichtige Ergebnisse deshalb mit WSL2 gegenrechnen.
+- **OpenFOAM in WSL2 oder Linux** (openfoam.com) mit Compiler: `wmake`, `g++`, `make`. Die Bibliothek wird beim ersten
+  Lauf übersetzt und danach wiederverwendet. Fehlt etwas, nennt die Meldung den Befehl zum Nachinstallieren;
+  auch **Extras → Systemprüfung** zeigt es an.
+- Ein Gas mit Wasserdampf (Brennstoff oder Wasserdampfanteil), Durchfluss-Einlass und Druck-Auslass.
+- Keine reibungsfreien oder bewegten Gaswände, keine periodischen Ränder im Gas.
+
+### Einstellungen
+
+Kondensation ist in neuen Projekten, Vorlagen und Beispielen **ausgeschaltet** und wird nur gerechnet, wenn du sie
+einschaltest. Gespeicherte Projekte behalten ihre Einstellung.
+
+| Feld | Bedeutung | Standard |
+|---|---|---|
+| Kondensation ab Iteration | bis hierher wird trocken eingeschwungen | 500 |
+| Rampe (Iterationen) | über so viele Iterationen wird die Kondensation eingeblendet | 200 |
+
+Die **Iterationen** müssen mindestens Beginn + Rampe + 300 betragen.
+
+### Ergebnis
+
+Im Abschnitt *Kondensation* stehen Kondensatmenge, Kondensationswärme, Wasserdampf am Austritt, Fehler der
+Wasser- und Energiebilanz und ob die Werte **eingeschwungen** sind. Steht dort NEIN, mehr Iterationen rechnen.
+Wird eine Temperatur unphysikalisch, bricht die Rechnung von selbst ab.
+
+### Grenzen
+
+Nicht abgebildet sind **Filmdicke** und Filmwiderstand, **Abtropfen** und **Ablauf** des Kondensats,
+Wiederverdampfung, Nebel im Gasraum und Eis. An Gaswänden ohne Festkörper wird nicht kondensiert. Die größte
+Unsicherheit ist der örtliche Wärmeübergang auf Netzen ohne Grenzschichtzellen (Wandfunktionen): Er bestimmt
+die Kondensatmenge fast direkt. Das Modell ist noch nicht gegen Messwerte geprüft.
+
+**Reines Wasser/Dampf** (Dampfkondensator, Verdampfer) mit einem echten Zweiphasen-Löser ist nicht
+eingebaut.

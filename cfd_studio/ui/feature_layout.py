@@ -16,10 +16,10 @@ SWITCHED = {"Isolinien": "isolines", "Vektoren": "vectors", "Stromlinien": "stre
 # Felder des Bereichsausschnitts (Reihenfolge wie in Flow: erst „max“) und ihr Platz in ``params["crop"]``
 CROP_SIDES = (("X max", 1), ("X min", 0), ("Y max", 3), ("Y min", 2), ("Z max", 5), ("Z min", 4))
 _CROP = tuple(f"crop_{i}" for _label, i in CROP_SIDES) + ("crop_reset",)
-_SCALE = ("field", "levels_row", "fixed", "clim_row")
+_SCALE = ("field", "levels_row", "own_scales", "fixed", "clim_row")
 
 PLAN = {
-    "cut": (("Auswahl", ("select_row", "orientation", "face_btn", "place", "pos_row", "offset", "offset_slider")),
+    "cut": (("Auswahl", ("region", "select_row", "orientation", "face_btn", "place", "pos_row", "offset", "offset_slider")),
             ("Anzeige", ("layer_row",)),
             ("Konturen", _SCALE + ("profile", "profile_height")),
             ("Isolinien", ("iso_count",)),

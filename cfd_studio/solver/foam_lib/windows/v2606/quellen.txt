@@ -1,0 +1,2 @@
+1659bc78b0bbcd93c15e779d59292cbda7ab3fb6316437f807253cf294b6a94c
+Prüfsumme der C++-Quellen (foam_lib.code_hash). OpenFOAM v2606, x86_64-w64-mingw32-g++-posix 13.2, gebunden gegen die DLLs des Pakets OpenFOAM-v2606-windows-mingw.exe.

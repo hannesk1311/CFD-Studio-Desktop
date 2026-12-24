@@ -1,7 +1,6 @@
 # Die Programmoberfläche
 
-CFD Studio ist aufgebaut wie SolidWorks Flow Simulation. Diese Hilfe
-erklärt jede Funktion in wenigen Schritten. Links im Inhalt wählst du ein
+Diese Hilfe erklärt jede Funktion in wenigen Schritten. Links im Inhalt wählst du ein
 Thema. Oben suchst du nach einem Begriff, mit **Strg+F** springst du direkt
 ins Suchfeld.
 
@@ -9,7 +8,7 @@ ins Suchfeld.
 
 | Bereich | Wozu |
 |---|---|
-| **Befehlsleiste** (oben) | Reiter *Flow Simulation* wie in SolidWorks, siehe unten |
+| **Befehlsleiste** (oben) | alle Befehle als Knöpfe, siehe unten |
 | **Schnellzugriff** (rechts in der Menüleiste) | Neues Projekt, Öffnen, Speichern, STEP importieren, Bericht |
 | **Analysebaum** (links) | alle Eingaben und Ergebnisse, von oben nach unten abzuarbeiten. Ein Warnzeichen markiert Einträge, denen noch etwas fehlt |
 | **Eigenschaften** (links, statt des Baums) | öffnen sich beim Klick auf einen Eintrag und nehmen dann die ganze Spalte ein |
@@ -22,13 +21,13 @@ ins Suchfeld.
 
 Ein kleiner Pfeil öffnet eine Auswahl. Ist das Fenster schmal, stehen die
 hinteren Befehle unter **Weitere**. Alles steht auch im Menü **Extras →
-Flow Simulation**.
+Alle Befehle**.
 
 | Knopf | Inhalt |
 |---|---|
 | **Assistent**, **Neu**, **Projekt klonen** | neues Projekt mit dem Assistenten, aus einer Vorlage oder als Kopie |
 | **Allgemeine Einstellungen** | Analysetyp, Fluide, Werkstoff, Außenwand, Startwerte |
-| **Komponentensteuerung** | Bauteile von der Simulation ausschließen. Zurückholen: *Geometrie prüfen* |
+| **Komponentensteuerung** | Bauteile von der Simulation ausschließen oder zurückholen |
 | **Berechnungsraum** | der Quader des Rechengebiets |
 | **Projekt** ▾ | Einheiten, Modellneuaufbau, alle Beschreibungen anzeigen, Vorlage erstellen, Projekt löschen, Projektverzeichnis |
 | **Bedingungen** ▾ | Strömungs- und Drucköffnung, Wandbedingung, Fluidteilraum, poröses Medium, Innenlüfter, Werkstoffe |

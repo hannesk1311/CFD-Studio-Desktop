@@ -15,6 +15,7 @@ Die Maus funktioniert wie in SolidWorks.
 | Herauszoomen | Mausrad von dir weg: um die Bildmitte |
 | Ganzes Modell zeigen | Doppelklick Mausradtaste |
 | Fläche wählen | Linksklick (die linke Taste dreht nicht) |
+| Quader eines lokalen Netzes ändern | Griff mit der linken Taste ziehen, siehe [Netz](netz.md) |
 | Werte am Punkt (Ergebnisse) | Doppelklick links |
 | Menü | Rechtsklick |
 

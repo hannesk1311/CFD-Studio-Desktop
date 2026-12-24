@@ -91,18 +91,21 @@ def _default_params(kind: str) -> dict:
     # Oberfläche: "areas" = Schlüssel der gewählten Flächen, None = alle Wände
     # Längen in m, Geschwindigkeiten in m/s; None bei „vector_…“ = automatisch
     # gemeinsam: "clim" = feste Farbskala [min, max] oder None, "levels" = Farbstufen (0 = stufenlos),
-    # "crop" = Bereichsausschnitt (siehe ``crop.py``)
+    # "crop" = Bereichsausschnitt (siehe ``crop.py``), "own_scales" = je Fluidbereich eine eigene Farbskala
     if kind == "cut":
         # "face": Ebene durch face_origin mit face_normal (ins Gebiet), um "offset" (m) verschoben
         return {"orientation": "long", "position": 0.5, "face_origin": None, "face_normal": None, "offset": 0.0,
                 "field": "U_mag", "display": "contours", "layers": None, "iso_count": 10, "vector_spacing": None, "vector_min": None, "vector_max": None,
                 "stream_count": None, "clim": None, "levels": 0, "crop": None,
+                # "region": nur diesen Bereich schneiden ("" = alle)
+                "region": "", "own_scales": False,
                 # „3D-Profil“: die Ebene nach der Größe auslenken (nur Anzeige); Höhe in m, None = automatisch
                 "profile": False, "profile_height": None}
     if kind == "surface":
         # Vektoren und Stromlinien zeigen die Strömung direkt neben der Fläche (siehe ``surface_flow.py``)
         return {"field": "p_pa", "opacity": 1.0, "areas": None, "layers": None, "iso_count": 10, "vector_spacing": None,
-                "vector_min": None, "vector_max": None, "stream_count": None, "clim": None, "levels": 0, "crop": None}
+                "vector_min": None, "vector_max": None, "stream_count": None, "clim": None, "levels": 0, "crop": None,
+                "own_scales": False}
     if kind == "iso":
         # "value2" = zweite Fläche, "color_field" = Farbe nach dieser Größe (None = einfarbig), "grid" = Gitterlinien
         return {"field": "U_mag", "value": None, "value2": None, "color_field": None, "grid": False, "opacity": 0.8}
@@ -115,7 +118,7 @@ def _default_params(kind: str) -> dict:
         return {"field": "U_mag", "count": 60, "areas": None, "direction": "both", "style": "tubes",
                 "arrows": False, "max_length": None, "max_time": None, "width": None, "color": None, "clim": None,
                 "levels": 0, "crop": None, "source": "faces", "points": [], "line": None, "spacing": None,
-                "mesh_based": False, "opacity": 1.0}
+                "mesh_based": False, "opacity": 1.0, "own_scales": False}
     # Auswertungen: Orte in m, None = noch nicht gewählt. Kein „field“, sonst bekäme die Größe eine Farbskala
     if kind == "xy":
         return {"quantity": "T", "start": None, "end": None}
@@ -160,7 +163,8 @@ class ResultFeature:
         label = f.label.replace(" |U|", "") if f else p.get("field", "")
         if self.kind == "cut":
             relief = ", 3D-Profil" if p.get("profile") else ""
-            return f"{CUT_ORIENTATIONS[p['orientation']]}, {_layer_text(p)}, {label}{relief}"
+            region = f", nur {p['region']}" if p.get("region") else ""
+            return f"{CUT_ORIENTATIONS[p['orientation']]}, {_layer_text(p)}, {label}{relief}{region}"
         if self.kind == "iso":
             unit = f.unit if f else ""
             values = " und ".join(f"{v:.4g} {unit}" for v in (p.get("value"), p.get("value2")) if v is not None)
@@ -200,12 +204,14 @@ def new_feature(kind: str, existing: list[ResultFeature]) -> ResultFeature:
     feature = ResultFeature(kind, f"{KINDS[kind]} {n}")
     if "levels" in feature.params:
         feature.params["levels"] = DEFAULT_LEVELS              # wie Flow; alte Projekte bleiben stufenlos
+    if "own_scales" in feature.params:
+        feature.params["own_scales"] = True                    # alte Projekte behalten die gemeinsame Skala
     return feature
 
 
 def default_features() -> list[ResultFeature]:
     """Startausstattung, wenn ein Projekt noch keine Darstellungen hat."""
-    return [ResultFeature("cut", "Schnittdarstellung 1")]
+    return [ResultFeature("cut", "Schnittdarstellung 1", params={"own_scales": True})]
 
 
 def shown_field(feat: ResultFeature) -> str | None:
@@ -226,12 +232,13 @@ def change_shown_field(features: list[ResultFeature], old: str | None, new: str)
 # Zeichnen
 # --------------------------------------------------------------------------
 
-def bar_title(key: str) -> str:
-    """Titel der Farbskala: Größe und Einheit der Anzeige."""
+def bar_title(key: str, region: str = "") -> str:
+    """Titel der Farbskala: Größe, bei eigener Skala der Fluidbereich, und Einheit der Anzeige."""
     from cfd_studio.postprocessing.visualization import FIELDS
 
     conv = display_conversion(key)
-    return f"{FIELDS[key].label.replace(' |U|', '')} [{conv[2] if conv else FIELDS[key].unit}]"
+    name = " ".join(filter(None, [FIELDS[key].label.replace(" |U|", ""), region]))
+    return f"{name} [{conv[2] if conv else FIELDS[key].unit}]"
 
 
 def field_ranges(data, features: list[ResultFeature]) -> dict[str, tuple[float, float]]:
@@ -260,6 +267,50 @@ def field_ranges(data, features: list[ResultFeature]) -> dict[str, tuple[float, 
             lo, hi = min(lo, float(np.min(arr))), max(hi, float(np.max(arr)))
         if np.isfinite(lo):
             out[key] = (lo, hi if hi > lo else lo + 1e-12)
+    return out
+
+
+OTHER_CMAPS = ("viridis", "cividis", "plasma")       # eigene Skala: weitere Fluide neben dem Hauptfluid
+
+
+def region_names(datasets, context=None) -> list[str]:
+    """Name je Bereich, eindeutig und nie leer."""
+    names: list[str] = []
+    for i, d in enumerate(datasets):
+        known = next((r.name for r in getattr(context, "regions", None) or () if r.data is d), "")
+        name = known or getattr(d, "region", "") or f"Bereich {i + 1}"
+        names.append(name if name not in names else f"{name} ({i + 1})")
+    return names
+
+
+def own_scales(datasets, names: list[str], key: str, features: list[ResultFeature]) -> dict[int, tuple] | None:
+    """Eigene Farbskala je Fluid: Nummer des Bereichs → (Fluid, Farbverlauf, Wertebereich). Das Fluid mit der
+    größten Spanne behält den Farbverlauf der Größe und teilt seine Skala mit den Festkörpern. None: weniger als
+    zwei Fluide haben die Größe, dann gibt es nur die gemeinsame Skala."""
+    from cfd_studio.postprocessing.visualization import FIELDS
+
+    plain = ResultFeature("cut", "", params={"field": key})
+    spans = {}
+    for i, d in enumerate(datasets):
+        rng = field_ranges(d, [plain]).get(key)
+        if rng is not None:
+            spans[i] = rng
+    fluids = [i for i in spans if not getattr(datasets[i], "solid", False)]
+    if len(fluids) < 2:
+        return None
+    main = max(fluids, key=lambda i: spans[i][1] - spans[i][0])
+    others = [i for i in fluids if i != main]
+    out = {}
+    for i in [main] + others:
+        members = [i] + ([j for j in spans if j not in fluids] if i == main else [])
+        fixed = next((f.params["clim"] for f in features
+                      if f.params.get("own_scales") and f.params.get("field") == key and f.params.get("clim")
+                      and f.params.get("region") in (None, "", names[i])
+                      and float(f.params["clim"][1]) > float(f.params["clim"][0])), None)
+        span = (tuple(float(v) for v in fixed) if fixed
+                else (min(spans[j][0] for j in members), max(spans[j][1] for j in members)))
+        cmap = FIELDS[key].cmap if i == main else OTHER_CMAPS[others.index(i) % len(OTHER_CMAPS)]
+        out.update({j: (names[i], cmap, span) for j in members})
     return out
 
 
@@ -384,7 +435,8 @@ def render_features(plotter, data, features: list[ResultFeature], show_outline: 
     des Modells für die Markierung der Oberflächenparameter. ``bar_ranges``: an der
     Farbskala gewählte Bereiche je Größe in Anzeigeeinheiten, danach richtet
     sich die Lage der Isolinien. ``flows``: Liste, in die je Stromlinienobjekt
-    ``(actor, bild(phase))`` für die Animation eingetragen wird.
+    ``(actor, bild(phase))`` für die Animation eingetragen wird. Bereiche eigener
+    Farbskalen stehen in ``bar_ranges`` unter (Größe, Fluid).
     """
     from cfd_studio.postprocessing import visualization as vis
 
@@ -396,24 +448,26 @@ def render_features(plotter, data, features: list[ResultFeature], show_outline: 
     ranges = field_ranges(datasets, visible)
     bars: dict[str, int] = {}
     bounds = common_bounds(datasets)
+    names = region_names(datasets, context)
+    split = {key: own_scales(datasets, names, key, visible)
+             for key in dict.fromkeys(f.params.get("field") for f in visible if f.params.get("own_scales"))
+             if key in vis.FIELDS}
     line_ranges = dict(ranges)
     for key, (lo, hi) in (bar_ranges or {}).items():
-        factor, offset, _unit = display_conversion(key) or (1.0, 0.0, "")
+        factor, offset, _unit = display_conversion(key[0] if isinstance(key, tuple) else key) or (1.0, 0.0, "")
         line_ranges[key] = ((lo - offset) / factor, (hi - offset) / factor)
 
-    def style(key: str, levels: int = 0) -> dict:
-        info = vis.FIELDS[key]
-        if key not in bars:
-            bars[key] = len(bars)
-        i = bars[key]
+    def style(key: str, levels: int = 0, own: tuple | None = None) -> dict:
+        region, cmap, clim = own or ("", vis.FIELDS[key].cmap, ranges.get(key))
+        title = bar_title(key, region)
+        i = bars.setdefault(title, len(bars))
         conv = display_conversion(key)
-        bar = {"title": bar_title(key), "color": "black", "fmt": "%.4g",
+        bar = {"title": title, "color": "black", "fmt": "%.4g",
                "vertical": True, "position_x": 0.90 - 0.11 * i, "position_y": 0.15, "width": 0.05,
                "height": 0.7, "title_font_size": 12, "label_font_size": 10}
-        clim = ranges.get(key)
         if conv and clim is not None:
             clim = (clim[0] * conv[0] + conv[1], clim[1] * conv[0] + conv[1])
-        out = {"scalars": key, "cmap": info.cmap, "clim": clim, "scalar_bar_args": bar}
+        out = {"scalars": key, "cmap": cmap, "clim": clim, "scalar_bar_args": bar}
         if levels and levels > 1:
             out["n_colors"] = int(levels)
         return out
@@ -444,7 +498,13 @@ def render_features(plotter, data, features: list[ResultFeature], show_outline: 
                 continue
         drawn = False
         problems = []
+        only = p.get("region") if feat.kind == "cut" else ""
+        if only and only not in names:
+            notes.append(f"{feat.name}: Den Bereich „{only}“ gibt es in diesem Ergebnis nicht")
+            continue
         for i, d in enumerate(datasets):
+            if only and names[i] != only:
+                continue
             available = key in d.fields or (key in vis.FIELDS and vis.FIELDS[key].wall_only
                                             and d.wall is not None and key in d.wall.point_data)
             if not available:
@@ -459,8 +519,14 @@ def render_features(plotter, data, features: list[ResultFeature], show_outline: 
                     d.ensure(p["color_field"])
                 if hasattr(d, "ensure"):
                     d.ensure(key)
-                drawn |= _draw(plotter, d, feat, key, lambda k, _lv=lv: style(k, _lv),
-                               line_ranges if feat.kind in ("cut", "surface") else ranges, bounds, vis,
+                own = (split.get(key) or {}).get(i) if p.get("own_scales") else None
+                spans = line_ranges if feat.kind in ("cut", "surface") else ranges
+                if own:
+                    chosen = line_ranges.get((key, own[0])) if feat.kind in ("cut", "surface") else None
+                    spans = {**spans, key: chosen or own[2]}
+                drawn |= _draw(plotter, d, feat, key,
+                               lambda k, _lv=lv, _own=own, _key=key: style(k, _lv, _own if k == _key else None),
+                               spans, bounds, vis,
                                problems, f"{nr}_{i}", context, flows)
             except Exception as exc:  # noqa: BLE001 – ein fehlerhaftes Objekt soll die anderen nicht verhindern
                 problems.append(str(exc))
@@ -560,13 +626,15 @@ def profile_lift(params: dict, key: str, ranges: dict, bounds, origin, normal):
     return lift
 
 
-def _draw_layers(plotter, mesh, key, shown, style, ranges, params, tag, lift=_as_is) -> None:
+def _draw_layers(plotter, mesh, key, shown, style, ranges, params, tag, lift=_as_is, flat=False) -> None:
     """Konturen, Isolinien und Netz einer Schnittfläche (oder Oberfläche) zeichnen. ``tag``: Anfang der Namen
-    in der Szene. Isolinien liegen für alle Bereiche bei denselben Werten."""
+    in der Szene. Isolinien liegen für alle Bereiche einer Farbskala bei denselben Werten. ``flat``: ebene
+    Fläche ohne Schattierung, die Farben entsprechen dann genau der Skala."""
     opacity = float(params.get("opacity", 1.0))
     drawn = lift(mesh)
     if "contours" in shown:
-        plotter.add_mesh(_conv(drawn, key), name=f"{tag}|contours", opacity=opacity, **style(key))
+        plotter.add_mesh(_conv(drawn, key), name=f"{tag}|contours", opacity=opacity,
+                         **({"lighting": False} if flat else {}), **style(key))
     else:
         plotter.add_mesh(drawn, color="#eef0f2", show_scalar_bar=False, name=f"{tag}|plane", opacity=opacity)
     if "mesh" in shown:
@@ -606,7 +674,7 @@ def _draw(plotter, data, feat, key, style, ranges, bounds, vis, problems, tag, c
             return False
         shown = layers(p)
         lift = profile_lift(p, key, ranges, bounds, origin, normal)
-        _draw_layers(plotter, sec, key, shown, style, ranges, p, tag, lift)
+        _draw_layers(plotter, sec, key, shown, style, ranges, p, tag, lift, flat=lift is _as_is)
         if "vectors" in shown and not getattr(data, "solid", False):
             glyphs = vis.vector_glyphs(data.internal, sec, normal, spacing=p.get("vector_spacing"),
                                        vmin=p.get("vector_min"), vmax=p.get("vector_max"),

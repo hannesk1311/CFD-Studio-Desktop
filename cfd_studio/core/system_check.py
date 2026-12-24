@@ -170,6 +170,12 @@ def check_windows_openfoam(backend: WindowsBackend) -> list[CheckItem]:
         rc, out = _run([mpiexec, "-n", "2", tool, "-help"], **options) if mpiexec and tool else (-1, "mpiexec fehlt")
         items.append(CheckItem("mpiexec", rc == 0, mpiexec if rc == 0 else f"Parallelrechnung: {out[-160:]}",
                                "" if rc == 0 else MSMPI_INSTALL))
+    from cfd_studio.solver.foam_lib import windows_versions
+
+    known = backend.version in windows_versions()
+    items.append(CheckItem("Kondensation", known, "fertige Bibliothek vorhanden" if known else
+                           f"nur für OpenFOAM {', '.join(windows_versions())}", "" if known else WINDOWS_INSTALL,
+                           optional=True))
     items.append(CheckItem("CalculiX (ccx)", False, "Festigkeitsrechnung geht bisher nur mit WSL2",
                            "Dafür unter Extras → Einstellungen als Berechnungssystem WSL2 wählen", optional=True))
     hw = detect_local_hardware()
@@ -217,6 +223,13 @@ def check_openfoam(settings: AppSettings) -> list[CheckItem]:
             rc, out = run(["which", tool])
             items.append(CheckItem(tool, rc == 0, out.splitlines()[-1] if rc == 0 and out else f"fehlt ({purpose})",
                                    "" if rc == 0 else ESI_INSTALL))
+        if version.startswith("v"):
+            missing = [tool for tool in ("wmake", "g++", "make") if run(["which", tool])[0] != 0]
+            items.append(CheckItem("Compiler für Kondensation (wmake, g++)", not missing,
+                                   "vorhanden" if not missing else f"fehlt: {', '.join(missing)} (nur für die "
+                                   "Wandkondensation in OpenFOAM)",
+                                   "" if not missing else "sudo apt-get install -y openfoam2506-default g++ make",
+                                   optional=True))
         rc, out = run(["which", "ccx"])
         items.append(CheckItem("CalculiX (ccx)", rc == 0,
                                out.splitlines()[-1] if rc == 0 and out else "fehlt (Festigkeitsrechnung)",

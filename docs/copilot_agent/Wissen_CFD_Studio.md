@@ -70,8 +70,8 @@ Strömungsräume entstehen als Hohlraum zwischen den Bauteilen. Jeder Ein- und A
 - Teile, die nicht mitgerechnet werden (Schrauben, Typenschild): `--ignorieren NAMENSTEIL`.
 
 ### 3. Symmetrie und Zerlegen
-Ist die Baugruppe spiegelsymmetrisch (einschließlich der Anschlüsse), halbiert ein Halbmodell die
-Rechenzeit: `--symmetrie x-` (Ebene x = 0, Seite x < 0; ebenso x+, y-, y+, z-, z+). Im Zweifel `none`.
+Immer das ganze Modell rechnen (`none`, Vorgabe). Ein Halbmodell nur, wenn der Nutzer es verlangt und die
+Baugruppe samt Anschlüssen spiegelsymmetrisch ist: `--symmetrie x-` (Ebene x = 0, Seite x < 0; ebenso x+, y-, y+, z-, z+).
 
 Prüfen nach `neu`:
 - Gibt es so viele Strömungsräume wie Medien (z. B. Abgas + Wasser = 2)?

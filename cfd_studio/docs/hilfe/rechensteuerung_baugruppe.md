@@ -12,7 +12,7 @@
 Neue Projekte rechnen mit OpenFOAM. Bestehende Projekte behalten den
 gespeicherten Löser; umstellen unter *Rechensteuerung → Löser*.
 
-Dazu kommen **Prozessorkerne** und **Iterationen** (Obergrenze, nur OpenFOAM). Wann die Rechnung endet und wie oft
+Dazu kommen **Prozessorkerne** (höchstens die physischen Kerne, virtuelle bringen nichts) und **Iterationen** (Obergrenze, nur OpenFOAM). Wann die Rechnung endet und wie oft
 sie speichert, steht gesammelt unter [Berechnungsoptionen](berechnungsoptionen.md).
 
 ## Schalter
@@ -67,8 +67,13 @@ Lauf) ab dem letzten gespeicherten Stand weiter – mit derselben Prozesszahl wi
 
 ## Startwerte für OpenFOAM
 
-Gibt es keinen früheren Lauf, rechnet CFD Studio zuerst Startwerte mit dem eigenen Löser und startet
-OpenFOAM damit. Ohne Startwerte konnte OpenFOAM bei großem Gasdurchsatz instabil werden.
+Gibt es keinen früheren Lauf, rechnet OpenFOAM zuerst nur die Strömung jedes Fluids. Die Starttemperaturen schätzt
+CFD Studio aus den Eintrittstemperaturen. Danach rechnet OpenFOAM Strömung und Wärme gekoppelt. Ohne diese Startwerte
+konnte die Rechnung bei großem Gasdurchsatz instabil werden. Einzugeben ist dafür nichts.
+
+Steht die Strömung, folgen die Temperaturen ab einer festen Iteration schneller. Sind alle Ziele konvergiert, endet die
+Rechnung erst, wenn auch die Wärmebilanz jedes Fluids und jedes Festkörpers auf 3 % aufgeht (nicht geprüft bei Strahlung
+und Kondensation).
 
 ## Periodisches Interface (cyclic / cyclicAMI)
 

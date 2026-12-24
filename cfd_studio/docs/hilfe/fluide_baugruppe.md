@@ -33,8 +33,7 @@
 
 ## Fluidteilraum: Anfangswerte
 
-Ein Fluid unter **Fluid-Teilgebiete** anklicken. Über der Tabelle stehen wie
-in Flow Simulation:
+Ein Fluid unter **Fluid-Teilgebiete** anklicken. Über der Tabelle stehen:
 
 - **Fluidtyp** und **Fluid**
 - **Eigene Anfangsgeschwindigkeit** Vx, Vy, Vz (m/s)

@@ -41,10 +41,10 @@ einem **Deckel** verschlossen sein – ein dünner Körper, dessen Name „Decke
 - Teile, die nicht mitgerechnet werden sollen (Schrauben, Typenschild): `--ignorieren NAMENSTEIL`.
 
 ### 3. Symmetrie und Zerlegen
-- Ist die Baugruppe spiegelsymmetrisch (auch die Anschlüsse!), halbiert ein Halbmodell die Rechenzeit:
-  `--symmetrie x-` (Ebene x = 0, Seite x < 0; ebenso `x+ y- y+ z- z+`). Im Zweifel `none`.
+- Immer das ganze Modell rechnen (`none`, Vorgabe). Ein Halbmodell nur, wenn der Nutzer es ausdrücklich verlangt
+  und die Baugruppe spiegelsymmetrisch ist (auch die Anschlüsse!): `--symmetrie x-` (Ebene x = 0, Seite x < 0; ebenso `x+ y- y+ z- z+`).
 - Start (Hintergrund, 1–20 min je nach Größe):
-  `python $S neu ~/cfd_projekte/<name> <datei.step> --symmetrie x- > ~/cfd_projekte/<name>.log 2>&1`
+  `python $S neu ~/cfd_projekte/<name> <datei.step> > ~/cfd_projekte/<name>.log 2>&1`
 - Danach zeigt die Ausgabe Bauteile (`body1` …), Strömungsräume mit ihren Öffnungen und einen
   Setup-Vorschlag. Prüfe mit dem Nutzer:
   - Gibt es so viele Strömungsräume wie Medien (z. B. Abgas + Wasser = 2)? Ein Raum mit weniger als

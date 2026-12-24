@@ -388,6 +388,53 @@ def test_kinds_and_fields(panel):
     assert not any(t.startswith("Machzahl") for t in type_texts(page))
 
 
+def test_quantity_switches_in_the_parameters(panel):
+    """Größe in den Strömungsparametern umschalten: gleicher Durchfluss, Typliste und Speicher ziehen mit."""
+    classic(panel)
+    open_entry(panel, "Massenstrom (Einlass) 1")
+    page = panel.boundary_page
+    f = fluid(panel)
+    mass, area = f.flow_value, panel._geo_opening("fluid1", "Abgas_ein").area
+    rho = page._flow.density(f.t_inlet)
+    assert 0.3 < rho < 1.5 and combo_data(page.quantity) == ["mass_flow", "volume_flow", "velocity", "mach"]
+    assert not page.quantity.isHidden() and page.value_label.isHidden()
+
+    set_data(page.quantity, "volume_flow")
+    assert page.types.currentItem().text() == "Volumenstrom (Einlass)"
+    f = fluid(panel)
+    assert f.flow_kind == "volume_flow" and f.flow_value == pytest.approx(mass / rho)
+    set_data(page.quantity, "velocity")
+    assert fluid(panel).openings[0].value == pytest.approx(mass / rho / area)
+    set_data(page.quantity, "mach")
+    assert 0 < fluid(panel).openings[0].value < mass / rho / area
+    page.set_kind("mass_flow")                                     # Typliste: rechnet genauso um
+    assert page.quantity.currentData() == "mass_flow"
+    assert fluid(panel).flow_value == mass and fluid(panel).openings is None      # genau der alte Wert
+
+    page.set_kind("mass_flow", "out")                              # Auslass bleibt Auslass
+    set_data(page.quantity, "volume_flow")
+    assert page.types.currentItem().text() == "Volumenstrom (Auslass)"
+    page.type_buttons["pressure"].click()
+    assert page.quantity.isHidden() and page.value_label.text() == "Druck P"
+    panel.sidebar.cancel_btn.click()
+
+    panel._refresh_tree()
+    open_entry(panel, "Volumenstrom (Einlass) 3")                  # Flüssigkeit: Dichte des Mediums, keine Machzahl
+    assert "mach" not in combo_data(page.quantity)
+    volume = fluid(panel, 1).flow_value
+    set_data(page.quantity, "mass_flow")
+    assert fluid(panel, 1).flow_value == pytest.approx(volume * fluid(panel, 1).density)
+
+
+def test_new_flow_opening_without_a_face_switches_too(panel):
+    choices(panel)["Strömungsöffnung …"]()
+    page = panel.boundary_page
+    before = state(panel)
+    set_data(page.quantity, "velocity")                            # ohne Fläche: Vorschlagswert
+    assert page.value.value() > 0 and state(panel) == before
+    panel.sidebar.cancel_btn.click()
+
+
 def test_wall_type_removes_the_condition(panel):
     classic(panel)
     open_entry(panel, "Statischer Druck 2")
@@ -635,3 +682,16 @@ def test_goals_of_an_opening_are_ticked_on_the_page(panel):
     page.goal_boxes["flow_out"].setChecked(True)
     panel.sidebar.cancel_btn.click()
     assert panel.goals == before
+
+
+def test_flow_volume_is_listed_as_component(panel):
+    """Rohrbogen-Beispiel: Der Körper ist das Fluid; er steht trotzdem als Bauteil im Baum und lässt sich zeigen."""
+    p = panel
+    p.project.step_file = "bogen.step"
+    p.geo.bodies, p.geo.flow_volume = [], True
+    p._refresh_tree()
+    part = find(p.tree, "bogen (Strömungsvolumen)")
+    assert part.parent().text(0).startswith("Baugruppe: bogen.step")
+    assert find(p.tree, "Festkörpermaterial").child(0).text(0).startswith("keine Festkörper")
+    p.tree.setCurrentItem(part)
+    assert p._selection == ("bodies", tuple(f.key for f in p.geo.fluids))

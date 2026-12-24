@@ -32,7 +32,7 @@ import numpy as np
 
 from cfd_studio.geometry.cht_geometry import SURFACE_FILE, SYMMETRY_PATCH, ChtGeometry, safe_name
 from cfd_studio.core.fan_curves import curve_problem, perforated_curve
-from cfd_studio.solver import foam_io, inlet_profile
+from cfd_studio.solver import condensation, foam_io, inlet_profile
 from cfd_studio.solver.case_generator import _fmt, _header
 from cfd_studio.solver.zones import fit_darcy_forchheimer, porous_coefficients
 
@@ -649,6 +649,8 @@ class ChtSetup:
     solver: str = "openfoam"                    # "openfoam" (chtMultiRegionSimpleFoam, Standard) oder "own" (CFD Studio)
     temperature_dependent: bool = True          # c_p, λ, μ je Zelle aus der Temperatur (eigener Löser)
     condensation: bool = False                  # Kondensation des Wasserdampfs im Abgas an kalten Wänden
+    condensation_start: int = 500               # OpenFOAM: bis hierher trocken einschwingen (Iterationen) …
+    condensation_ramp: int = 200                # … dann die Kondensation über so viele Iterationen einschalten
     heat_flow_tol: float = 0.005                # OpenFOAM: Rechnung endet, wenn der Wärmestrom sich im Analysefenster
     #                                              um weniger als diesen Anteil ändert (0 = nur Druck/Geschwindigkeit)
     radiation: str = "off"                      # Strahlung im Gas (nur OpenFOAM): off | P1 | fvDOM
@@ -696,6 +698,11 @@ class ChtSetup:
                       for f in self.fluids]
         return goals
 
+    def isothermal(self) -> bool:
+        """Reine Strömung: ohne Festkörper, Wandbedingung und Strahlung nimmt kein Fluid Wärme auf."""
+        return (not self.solids and self.radiation == "off" and not any(w.targets for w in self.walls)
+                and all(f.is_classic_pair() for f in self.fluids))
+
     def pressure_driven(self) -> list[str]:
         """Fluide, deren Durchfluss oder dessen Aufteilung sich erst aus den Drücken ergibt (keine
         Strömungsöffnung oder mehrere Drucköffnungen). Sie brauchen mehr Iterationen."""
@@ -716,7 +723,8 @@ class ChtSetup:
         for w in d["walls"]:
             if not w["ins_diameter"]:
                 del w["ins_diameter"]
-        for k, default in (("stop_on_goals", True), ("analysis_window", 0), ("save_interval", 0)):
+        for k, default in (("stop_on_goals", True), ("analysis_window", 0), ("save_interval", 0),
+                           ("condensation_start", 500), ("condensation_ramp", 200)):
             if d[k] == default:
                 del d[k]
         if not d["equation_goals"]:
@@ -1140,6 +1148,8 @@ def setup_problems(setup: ChtSetup) -> list[str]:
             out.append(f"{f.name}: Auslass nicht gewählt")
         if f.inlet and f.inlet == f.outlet:
             out.append(f"{f.name}: Einlass und Auslass sind dieselbe Öffnung")
+    if setup.condensation and setup.solver == "openfoam":
+        out += condensation.problems(setup)
     return out + _wall_problems(setup) + _zone_problems(setup)
 
 
@@ -1395,6 +1405,14 @@ def write_mesh_case(case_dir: Path, geo: ChtGeometry, geo_dir: Path, setup: ChtS
         for key in s.bodies:
             b = geo.body(key)
             pt = finder.find(key, b.point) if b.point else None
+            if pt is None and b.point:      # dünnes Bauteil: im Raster seines lokalen Netzes suchen
+                local = [int(setup.body_levels.get(key, 0))]
+                local += [max(int(m.surface_level), int(m.solid_level))
+                          for m in active_local_meshes(setup) if key in m.bodies]
+                if max(local) > setup.surface_level:
+                    fine = _CellCentreFinder(Path(geo_dir) / geo.surface, lo,
+                                             sizes / 2 ** (max(local) - setup.surface_level))
+                    pt = fine.find(key, b.point)
             if pt is not None:
                 locations.append((pt, s.name))
             else:
@@ -1632,7 +1650,9 @@ def _force_function_object(f: ChtFluidSetup) -> str:
         f"        pRef {f.p_outlet:.9g};\n        CofR (0 0 0);\n    }}\n")
 
 
-def _control_dict(setup: ChtSetup) -> str:
+def _control_dict(setup: ChtSetup, cond: dict | None = None) -> str:
+    """``cond``: Angaben aus :func:`condensation.case_info`; dann mit eigener Bibliothek und ihren
+    Function Objects."""
     every = write_interval(setup.iterations, setup.save_interval or SAVE_EVERY)
     funcs = []
     k_field = " k" if setup.turbulence_model != "laminar" else ""
@@ -1671,8 +1691,11 @@ def _control_dict(setup: ChtSetup) -> str:
         funcs.append(
             f"    {so.name}_whf\n    {{\n        type wallHeatFlux;\n        libs (fieldFunctionObjects);\n"
             f"        region {so.name};\n        patches (\".*\");\n        writeControl writeTime;\n    }}\n")
+    if cond:
+        funcs.append(condensation.function_objects(setup, cond))
     return (
         _header("dictionary", "controlDict", "system")
+        + (f'libs            ("{cond["lib"]}");\n' if cond else "")
         + f"application     {APPLICATION};\nstartFrom       latestTime;\nstartTime       0;\n"
         + f"stopAt          endTime;\nendTime         {setup.iterations};\ndeltaT          1;\n"
         + f"writeControl    timeStep;\nwriteInterval   {every};\npurgeWrite      2;\n"
@@ -1787,6 +1810,25 @@ def _append_periodic_force(case_dir: Path, f: ChtFluidSetup, region: str, rho: f
     _write(path, head.rstrip("\n") + "\n\nperiodicDrive\n{\n    type            meanVelocityForce;\n"
            "    selectionMode   all;\n    fields          (U);\n"
            f"    Ubar            ({Ub});\n    relaxation      1.0;\n}}\n")
+
+
+def opening_role(o: ChtOpening, conditions: list) -> str:
+    """Rolle einer Öffnung: „in“ (Durchfluss hinein), „out“ (Durchfluss hinaus), „outlet“ (reiner
+    Druckauslass hinter festem Zulauf, ohne Rückströmgeschwindigkeit) oder „open“ (Druck, Ein- oder
+    Ausströmen)."""
+    if o.is_flow:
+        return o.direction
+    pressures = [x for x in conditions if x.kind in PRESSURE_KINDS]
+    fixed_inflow = any(x.is_flow and x.direction == "in" for x in conditions)
+    return "outlet" if o.kind == "pressure" and len(pressures) == 1 and fixed_inflow and not o.zeta else "open"
+
+
+def outflow_patches(f: ChtFluidSetup) -> list[str]:
+    """Patches der reinen Austritte (dort setzt die Kondensationsrechnung den Rückströmwert)."""
+    if f.periodic_pair:
+        return []
+    conds = _ordered_conditions(f)
+    return [_opening_patch(f, o.name) for o in conds if opening_role(o, conds) in ("outlet", "out")]
 
 
 def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool = False) -> None:
@@ -1921,15 +1963,8 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
     nut_in = 3 * f.viscosity / rho_in                   # Spalart-Allmaras: ν̃ ≈ 3·ν am Einlass
     re_theta_in = 803.73 * (100 * 0.05 + 0.6067) ** -1.027      # γ-Reθ: Reθt aus Turbulenzgrad 5 %
 
-    # Rolle je Öffnung: "in" (Durchfluss hinein), "out" (Durchfluss hinaus), "outlet" (reiner Druckauslass
-    # hinter festem Zulauf, ohne Rückströmgeschwindigkeit) oder "open" (Druck, Ein- oder Ausströmen)
-    pressures = [o for _p, o in conds if o.kind in PRESSURE_KINDS]
-    fixed_inflow = any(o.is_flow and o.direction == "in" for _p, o in conds)
-
     def role(o: ChtOpening) -> str:
-        if o.is_flow:
-            return o.direction
-        return "outlet" if o.kind == "pressure" and len(pressures) == 1 and fixed_inflow and not o.zeta else "open"
+        return opening_role(o, [x for _p, x in conds])
 
     model = setup.turbulence_model
     if model == "LaunderSharmaKE":       # Low-Re: Wandwerte fest, keine Wandfunktionen
@@ -1949,6 +1984,13 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
         _make_walls(case_dir, region, unused)
     coupled = [p for p in walls if "_to_" in p]
     plain = [p for p in walls if p not in coupled]
+
+    vapour = condensation.condensing_fluids(setup).get(region)        # None: ohne Kondensation
+    wet = condensation.wall_patches(patches, setup, region) if vapour else []
+    for p in wet:
+        w = setup.flow_wall(region, p)
+        if w is not None and (w.slip or (w.velocity and any(w.velocity))):
+            raise ValueError(f"Wand „{w.name}“: mit Kondensation keine reibungsfreie oder bewegte Gaswand")
 
     outer = setup.wall_for(f"fluid:{region}")
     outer_parts = {p: w for p in plain if (w := setup.wall_for(p)) is not None}     # Teilflächen (face:…)
@@ -2091,19 +2133,28 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
         return lambda o: _bc(type="fixedValue", value=f"uniform {_fmt(value)}") if role(o) == "in" else zero
 
     length_of = lambda o: turbulence(o)[3]      # noqa: E731
+    def coupled_t(patch: str) -> str:
+        if patch in wet:            # Verdampfungswärme und Saugterm (samt Strahlung) stehen in cfdsQ
+            kind, extra = "compressible::turbulentTemperatureRadCoupledMixed", {"qrNbr": "none", "qr": "cfdsQ"}
+        elif rad:
+            kind, extra = "compressible::turbulentTemperatureRadCoupledMixed", {"qrNbr": "none", "qr": "qr"}
+        else:
+            kind, extra = "compressible::turbulentTemperatureCoupledBaffleMixed", {}
+        if (rf := setup.fouling_between(region, patch.split("_to_", 1)[-1])) > 0:
+            extra |= {"thicknessLayers": f"({_fmt(rf)})", "kappaLayers": "(1)"}
+        return _bc(type=kind, Tnbr="T", kappaMethod="fluidThermo", **extra, value=f"uniform {_fmt(T_in)}")
+
+    def coupled_u(patch: str):
+        # fixedValue statt noSlip: die Absaugung der Kondensation steht im Randwert und bleibt erhalten
+        return _bc(type="fixedValue", value="uniform (0 0 0)") if patch in wet else None
+
     z = "0/" + region
     files = {
         "U": _field("U", "volVectorField", region, "[0 1 -1 0 0 0 0]", "uniform (0 0 0)",
-                    bcs(u_bc, _bc(type="noSlip"), per_wall=wall_u)),
+                    bcs(u_bc, _bc(type="noSlip"), coupled_u, per_wall=wall_u)),
         "T": _field("T", "volScalarField", region, "[0 0 0 1 0 0 0]", f"uniform {_fmt(T_in)}",
                     bcs(t_bc, zero,
-                        lambda patch: _bc(
-                            type=("compressible::turbulentTemperatureRadCoupledMixed" if rad else
-                                  "compressible::turbulentTemperatureCoupledBaffleMixed"), Tnbr="T",
-                            kappaMethod="fluidThermo", **({"qrNbr": "none", "qr": "qr"} if rad else {}),
-                            **({"thicknessLayers": f"({_fmt(rf)})", "kappaLayers": "(1)"}
-                               if (rf := setup.fouling_between(region, patch.split("_to_", 1)[-1])) > 0 else {}),
-                            value=f"uniform {_fmt(T_in)}"),
+                        coupled_t,
                         None if outer is None else external_wall_bc(outer, T_in, "fluidThermo", f.t_inlet),
                         part_bc=lambda w: external_wall_bc(w, T_in, "fluidThermo", f.t_inlet))),
         "p": _field("p", "volScalarField", region, "[1 -1 -2 0 0 0 0]", p_ref,
@@ -2159,6 +2210,11 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
                + "    {\n        type    solidAbsorption;\n    }\n}\n\n"
                + "".join(f"{p}\n{{\n    type            lookup;\n    emissivity      1;\n    absorptivity    1;\n}}\n\n"
                          for p in opening_patches))
+    if vapour:                      # Wasserdampf-Massenanteil; Wände zeroGradient (Senke in der Wandzelle)
+        y_in = f"uniform {_fmt(vapour['y_in'])}"
+        files["H2O"] = _field("H2O", "volScalarField", region, "[0 0 0 0 0 0 0]", y_in, bcs(
+            lambda o: _bc(type="fixedValue", value=y_in) if role(o) == "in"
+            else _bc(type="inletOutlet", inletValue=y_in, value=y_in), zero))
     if periodic:
         _append_periodic_force(case_dir, f, region, rho_in)
     keep = MODEL_FIELDS.get(setup.turbulence_model, ("k", "epsilon"))
@@ -2169,11 +2225,13 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
         _write(case_dir / z / name, text)
     del nu
     sysd = case_dir / "system" / region
-    normal = fluid_numerics(region, rho_lim)
+    gas = f.kind == "gas"
+    normal = fluid_numerics(region, rho_lim, vapour=bool(vapour), gas=gas)
     for name in ("fvSchemes", "fvSolution"):
         _write(sysd / name, normal[name])
     if gentle:                      # vorsichtiger Anlauf; die normalen Dateien liegen als *.normal bereit
-        for name, text in fluid_numerics(region, rho_lim, gentle=True).items():
+        for name, text in fluid_numerics(region, rho_lim, gentle=True, vapour=bool(vapour),
+                                         gas=gas).items():
             _write(sysd / name, text)
             _write(sysd / f"{name}.normal", normal[name])
 
@@ -2181,7 +2239,14 @@ def fluid_files(case_dir: Path, f: ChtFluidSetup, setup: ChtSetup, gentle: bool 
 STARTUP_ITERATIONS = 150     # vorsichtiger Anlauf ohne Startwerte, danach normale Einstellungen
 
 
-def fluid_numerics(region: str, rho_lim: str, gentle: bool = False) -> dict[str, str]:
+# Gasdichte je Iteration nur zu diesem Anteil nachführen. Mit 1 schaukelten sich Druck und Dichte (ideales Gas) auf:
+# Im Rohrbündel sprang die Dichte zwischen 0,3 und 1,5 kg/m³, nach 80 bis 300 Iterationen stürzte die Rechnung ab.
+# Auf die fertige Lösung hat der Wert keinen Einfluss.
+GAS_DENSITY_RELAXATION = 0.05
+
+
+def fluid_numerics(region: str, rho_lim: str, gentle: bool = False, vapour: bool = False,
+                   gas: bool = False) -> dict[str, str]:
     """fvSchemes/fvSolution eines Fluids. ``gentle``: Anlauf ohne Startwerte – Impuls 1. Ordnung,
     stärkere Unterrelaxation, zwei Nicht-Orthogonal-Korrekturen. Auf groben, schiefen Netzen schaukelte
     sich sonst bei großem Gasdurchsatz die Druckkopplung auf (Absturz
@@ -2200,6 +2265,7 @@ def fluid_numerics(region: str, rho_lim: str, gentle: bool = False) -> dict[str,
                + "    div(phi,v2) bounded Gauss upwind;\n    div(phi,f) bounded Gauss upwind;\n"
                + "    div(phi,ReThetat) bounded Gauss upwind;\n    div(phi,gammaInt) bounded Gauss upwind;\n"
                + "    div(Ji,Ii_h) bounded Gauss upwind;\n"
+               + ("    div(phi,H2O) bounded Gauss upwind;\n" if vapour else "")
                + "    div(phi,Ekp) bounded Gauss upwind;\n    div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;\n}\n\n"
                + "laplacianSchemes { default Gauss linear limited corrected 0.5; }\n"
                + "interpolationSchemes { default linear; }\nsnGradSchemes { default limited corrected 0.5; }\n"
@@ -2207,22 +2273,61 @@ def fluid_numerics(region: str, rho_lim: str, gentle: bool = False) -> dict[str,
     solution = (_header("dictionary", "fvSolution", f"system/{region}")
                 + "solvers\n{\n    \"(rho|rhoFinal)\" { solver PCG; preconditioner DIC; tolerance 0; relTol 0; }\n"
                 + "    p_rgh { solver GAMG; smoother GaussSeidel; tolerance 1e-8; relTol 0.01; maxIter 50; }\n"
+                + ("    H2O { solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0.01; maxIter 100; }\n"
+                   if vapour else "")
                 + "    \"(U|h|e|k|omega|epsilon|nuTilda|v2|f|ReThetat|gammaInt|G|Ii.*)\" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0.1; }\n}\n\n"
                 + f"SIMPLE\n{{\n    momentumPredictor yes;\n    nNonOrthogonalCorrectors {n_corr};\n" + rho_lim
                 + "    residualControl\n    {\n        p_rgh 1e-4;\n        U 1e-5;\n        h 1e-6;\n"
                 + "        \"(k|omega|epsilon|nuTilda|v2|f|ReThetat|gammaInt)\" 1e-5;\n    }\n}\n\n"
-                + f"relaxationFactors\n{{\n    fields\n    {{\n        rho 1;\n        p_rgh {rp};\n    }}\n"
-                + f"    equations\n    {{\n        U {ru};\n        h {ru};\n        e {ru};\n        \"(k|omega|epsilon|nuTilda|v2|f|ReThetat|gammaInt)\" {ru};\n    }}\n}}\n")
+                + f"relaxationFactors\n{{\n    fields\n    {{\n        rho {GAS_DENSITY_RELAXATION if gas else 1};\n        p_rgh {rp};\n    }}\n"
+                + f"    equations\n    {{\n        U {ru};\n        h {ru};\n        e {ru};\n        \"(k|omega|epsilon|nuTilda|v2|f|ReThetat|gammaInt)\" {ru};\n"
+                + ("        H2O 0.7;\n" if vapour else "") + "    }\n}\n")
     return {"fvSchemes": schemes, "fvSolution": solution}
+
+
+def damp_gas_density(case_dir: Path, setup: ChtSetup) -> list[str]:
+    """Vor dem Fortsetzen: Läufe aus älteren Versionen führen die Gasdichte ungebremst nach und können abstürzen."""
+    done = []
+    for f in setup.fluids:
+        if f.kind != "gas":
+            continue
+        for path in Path(case_dir, "system", f.name).glob("fvSolution*"):
+            head, sep, tail = path.read_text(encoding="utf-8").partition("relaxationFactors")
+            tail, n = re.subn(r"(\n\s+rho) 1;", rf"\1 {GAS_DENSITY_RELAXATION};", tail)
+            if sep and n:
+                path.write_text(head + sep + tail, encoding="utf-8", newline="\n")
+                done.append(f.name)
+    return sorted(set(done))
 
 
 def switch_to_normal_numerics(case_dir: Path) -> list[str]:
     """Nach dem Anlauf: ``*.normal`` über die aktiven Dateien kopieren (alle Fluide)."""
     done = []
     for f in Path(case_dir, "system").glob("*/*.normal"):
-        f.replace(f.with_suffix(""))
+        target = f.with_suffix("")
+        f.replace(target)
+        target.touch()      # sonst behält die Datei die alte Zeit und OpenFOAM liest sie nicht neu
         done.append(f.parent.name)
     return sorted(set(done))
+
+
+def speed_up_energy(case_dir: Path, setup: ChtSetup) -> list[str]:
+    """Energiegleichung der Fluide und Festkörper weniger dämpfen, sobald die Strömung steht. Mit dem Faktor 0,3 der Strömung wanderten
+    die Temperaturen auf feinen Netzen über tausende Iterationen weiter. Mit Schwerkraft treibt die Temperatur die
+    Strömung an: dort vorsichtiger."""
+    value = "0.7" if setup.gravity else "0.95"
+    done = []
+    for f in [*setup.fluids, *setup.solids]:
+        path = Path(case_dir) / "system" / f.name / "fvSolution"
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        head, sep, tail = text.partition("relaxationFactors")
+        tail, n = re.subn(r"(\n\s+[he]) [\d.]+;", rf"\1 {value};", tail)
+        if sep and n:
+            path.write_text(head + sep + tail, encoding="utf-8", newline="\n")
+            done.append(f.name)
+    return done
 
 
 def solid_files(case_dir: Path, s: ChtSolidSetup, t_init: float, setup: ChtSetup | None = None) -> None:
@@ -2239,6 +2344,7 @@ def solid_files(case_dir: Path, s: ChtSolidSetup, t_init: float, setup: ChtSetup
            + f"mixture\n{{\n    specie {{ molWeight 50; }}\n    transport {{ kappa {_fmt(k)}; }}\n"
            + f"    thermodynamics {{ Hf 0; Cp {_fmt(cp)}; }}\n    equationOfState {{ rho {_fmt(rho)}; }}\n}}\n")
     rad_gas = (radiating_regions(setup) if setup is not None else set())
+    wet_gas = set(condensation.condensing_fluids(setup)) if setup is not None else set()
     rad_nbrs = {p.split("_to_", 1)[1] for p in patches if "_to_" in p} & rad_gas      # strahlendes Gas angrenzend
     _write(const / "radiationProperties", _header("dictionary", "radiationProperties", f"constant/{region}")
            + (radiation_properties(setup, region, gas=False) if rad_nbrs else "radiation off;\nradiationModel none;\n"))
@@ -2254,6 +2360,10 @@ def solid_files(case_dir: Path, s: ChtSolidSetup, t_init: float, setup: ChtSetup
                 r_c += setup.fouling_between(nbr, region)
             if r_c > 0:     # Kontaktwiderstand als Schicht (auf beiden Seiten gleich angegeben)
                 extra = {"thicknessLayers": f"({_fmt(r_c)})", "kappaLayers": "(1)"}
+            if nbr in wet_gas:      # Wandquelle der Kondensation (samt Strahlung), auf diese Seite umgerechnet
+                return _bc(type="compressible::turbulentTemperatureRadCoupledMixed", Tnbr="T",
+                           kappaMethod="solidThermo", qrNbr="cfdsQNbr", qr="none", **extra,
+                           value=f"uniform {_fmt(T0)}")
             if nbr in rad_gas:                       # Strahlung auf beiden Seiten der Kopplung
                 return _bc(type="compressible::turbulentTemperatureRadCoupledMixed", Tnbr="T",
                            kappaMethod="solidThermo", qrNbr="qr", qr="none", **extra, value=f"uniform {_fmt(T0)}")
@@ -2330,11 +2440,16 @@ def write_region_cases(case_dir: Path, setup: ChtSetup, gentle: bool = False) ->
                          + ". Netz feiner wählen oder Körper prüfen.")
     t_init = float(np.mean([f.t_inlet for f in setup.fluids]))
     t_lo, t_hi = temperature_limits(setup)
+    wet = condensation.condensing_fluids(setup)
     for f in setup.fluids:
+        # mit Kondensation je Region benannt: der automatische Abbruch liest die Protokollzeilen mit
+        limit_name = f"limitT_{f.name}" if setup.condensation else "limitT"
         _write(case_dir / "constant" / f.name / "fvOptions",
                _header("dictionary", "fvOptions", f"constant/{f.name}")
-               + "limitT\n{\n    type limitTemperature;\n    active yes;\n    selectionMode all;\n"
-               + f"    min {_fmt(t_lo)};\n    max {_fmt(t_hi)};\n}}\n")
+               + f"{limit_name}\n{{\n    type limitTemperature;\n    active yes;\n    selectionMode all;\n"
+               + f"    min {_fmt(t_lo)};\n    max {_fmt(t_hi)};\n}}\n"
+               + ("\ncondHeat\n{\n    type            cfdsCondensationHeat;\n    fields          (h);\n}\n"
+                  if f.name in wet else ""))
         fluid_files(case_dir, f, setup, gentle)      # danach: hängt bei periodischen Fluiden den Antrieb an fvOptions an
     for s in setup.solids:
         solid_files(case_dir, s, t_init, setup)

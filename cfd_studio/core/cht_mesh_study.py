@@ -56,7 +56,7 @@ def run_mesh_study(study: ChtMeshStudy, base: ChtSetup, geo, geo_dir: Path, proj
                    on_line=None, n_processes: int = 1) -> list[dict]:
     """Alle Netze nacheinander vernetzen und rechnen. Jeder Lauf ist ein normaler Lauf des
     Projekts; Netze und Studie liegen in ``laeufe/netzstudie-…``."""
-    from cfd_studio.core.cht_workflow import run_cht, run_cht_openfoam, run_mesh
+    from cfd_studio.core.cht_workflow import openfoam_start_values, run_cht, run_cht_openfoam, run_mesh
 
     say = on_line or (lambda s: None)
     study.name = study.name or time.strftime("netzstudie-%Y%m%d-%H%M%S")
@@ -74,7 +74,8 @@ def run_mesh_study(study: ChtMeshStudy, base: ChtSetup, geo, geo_dir: Path, proj
             .replace(",", "."))
         init = prev if study.map_previous else None
         if setup.solver == "openfoam":
-            s = run_cht_openfoam(geo, setup, mdir, run_dir, runner, on_line, n_processes=n_processes, init_from=init)
+            start = openfoam_start_values(geo, geo_dir, setup, mdir, run_dir, runner, on_line, n_processes, init)
+            s = run_cht_openfoam(geo, setup, mdir, run_dir, runner, on_line, n_processes=n_processes, init_from=start)
         else:
             s = run_cht(geo, geo_dir, setup, mdir, run_dir, runner, on_line, n_processes=n_processes, map_from=init)
         prev = run_dir

@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 from cfd_studio.postprocessing import colormaps  # noqa: F401  – meldet die Farbskala „solidworks“ an
 from cfd_studio.postprocessing.views import look_along
 from cfd_studio.core import cht_project as cp
-from cfd_studio.geometry.cht_geometry import exact_word, parse_stage
+from cfd_studio.geometry.cht_geometry import name_matches, parse_stage
 from cfd_studio.solver.cht_case import (SAVE_EVERY,
     CONTACT_PRESETS, FOULING_PRESETS, SOLID_MATERIALS, WALL_KINDS, ChtContact, ChtFluidSetup, ChtSetup, ChtWallCondition,
     contact_pairs, default_setup, material_label, solid_groups, wall_targets,
@@ -478,6 +478,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                            ("k", "Turbulenz (k)")):
             self.field_combo.addItem(label, key)
         self.field_combo.currentIndexChanged.connect(self._on_result_field)
+        self.own_scales = QCheckBox("Eigene Farbskala je Fluid")
+        self.own_scales.setChecked(True)
+        self.own_scales.setToolTip("Jedes Fluid bekommt eine eigene Farbskala: Auch kleine Unterschiede im Wasser "
+                                   "neben heißem Gas werden sichtbar. Festkörper teilen sich die Skala mit dem "
+                                   "Fluid, dessen Werte am weitesten auseinanderliegen.")
+        self.own_scales.toggled.connect(self._on_result_field)
         self.cut_pos = QDoubleSpinBox()
         self.cut_pos.setRange(0.0, 100.0)
         self.cut_pos.setDecimals(1)
@@ -489,6 +495,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         ff.addRow("Darstellung", self.view_combo)
         ff.addRow("Größe im Schnitt", self.field_combo)
         ff.addRow("Lage des Schnitts", self.cut_pos)
+        ff.addRow("", self.own_scales)
         # Farbskala: Minimum/Maximum der gezeigten Größe (z. B. Temperatur) fest vorgeben – gleich wie
         # Rechtsklick auf die Skala in der Grafik; bleibt beim Wechsel von Lauf und Darstellung erhalten
         srow = QHBoxLayout()
@@ -562,7 +569,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self._add_page(self._build_goal_page())
         self.solver = QComboBox()
         self.solver.addItem("OpenFOAM chtMultiRegionSimpleFoam (Standard, temperaturabhängig)", "openfoam")
-        self.solver.addItem("CFD Studio (schnell, Stoffwerte bei Mitteltemperatur)", "own")
+        self.solver.addItem("CFD Studio (derzeit nicht verwendet)", "own")
+        self.solver.model().item(1).setEnabled(False)        # im Programm vorhanden, aber nicht wählbar
         self.iterations = QSpinBox()
         self.iterations.setRange(100, 100000)
         self.iterations.setValue(3000)
@@ -616,11 +624,26 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         sf.addRow("", self.second_order)
         self.condensation = QCheckBox("Kondensation des Wasserdampfs im Abgas rechnen")
         self.condensation.setToolTip("Wände unter dem Taupunkt: Kondensatmenge und frei werdende Verdampfungswärme "
-                                     "(nur Abgas mit Brennstoff). Aus: nur Warnung (Taupunkt-Auswertung).\n"
-                                     "Mit OpenFOAM: CFD Studio rechnet die Kondensation zuerst im eigenen Löser und "
-                                     "übergibt die Verdampfungswärme als Wärmequellen in den angrenzenden Festkörpern "
-                                     "an OpenFOAM (OpenFOAM selbst kennt keine Wandkondensation).")
+                                     "(nur Gas mit Wasserdampf). Aus: nur Warnung (Taupunkt-Auswertung).\n"
+                                     "Mit OpenFOAM rechnet eine eigene Bibliothek die Wandkondensation direkt mit "
+                                     "(Dampftransport, Massensenke an der Wand). Für OpenFOAM direkt unter Windows liegt "
+                                     "sie fertig bei, in WSL2 und Linux wird sie beim ersten Lauf übersetzt (braucht "
+                                     "wmake und g++). Filmdicke, Abtropfen und Ablauf sind nicht abgebildet.")
         sf.addRow("", self.condensation)
+        self.cond_start = QSpinBox()
+        self.cond_start.setRange(0, 1_000_000)
+        self.cond_start.setSingleStep(100)
+        self.cond_start.setValue(500)
+        self.cond_start.setToolTip("Nur OpenFOAM: bis zu dieser Iteration wird trocken eingeschwungen, erst dann "
+                                   "beginnt die Kondensation.")
+        sf.addRow("Kondensation ab Iteration", self.cond_start)
+        self.cond_ramp = QSpinBox()
+        self.cond_ramp.setRange(0, 100_000)
+        self.cond_ramp.setSingleStep(50)
+        self.cond_ramp.setValue(200)
+        self.cond_ramp.setToolTip("Nur OpenFOAM: über so viele Iterationen wird die Kondensation eingeblendet. Die "
+                                  "Rechnung braucht danach noch mindestens 300 Iterationen.")
+        sf.addRow("Rampe (Iterationen)", self.cond_ramp)
         self.bridge_islands = QCheckBox("Abgetrennte Bauteilteile ankoppeln")
         self.bridge_islands.setChecked(True)
         self.bridge_islands.setToolTip("CFD-Studio-Löser: Geht im Netz eine dünne Wand verloren, hängt ein Teil eines "
@@ -680,14 +703,14 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                                  "Eigene Zielgrößen im Analysebaum haben Vorrang.")
         sf.addRow("Wärmestrom konvergiert bei", self.heat_tol)
         self.options_btn = QPushButton("Berechnungsoptionen …")
-        self.options_btn.setToolTip("Beenden, Lösen und Speichern in einem Fenster, wie in SolidWorks Flow")
+        self.options_btn.setToolTip("Beenden, Lösen und Speichern in einem Fenster")
         self.options_btn.clicked.connect(lambda: self.open_calculation_options())
         svl.addWidget(self.options_btn, 0, Qt.AlignLeft)
         for g in split_form(sf, [
                 ("Löser", [self.solver, self.processes, self.iterations, self.map_previous, self.own_start,
                             self.t_start_fluid, self.t_start_solid, self.heat_tol]),
                 ("Physik", [self.temp_dep, self.solid_temp_dep, self.second_order, self.condensation,
-                            self.bridge_islands, self.gravity, self.turbulence]),
+                            self.cond_start, self.cond_ramp, self.bridge_islands, self.gravity, self.turbulence]),
                 ("Strahlung", [self.radiation, self.wall_emissivity, self.gas_absorption])])[0]:
             svl.addWidget(g)
         self.solver_hint = info_label("")
@@ -847,6 +870,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self.temp_dep.toggled.connect(self._tree_timer.start)
         self.solid_temp_dep.toggled.connect(self._tree_timer.start)
         self.condensation.toggled.connect(self._tree_timer.start)
+        self.cond_start.valueChanged.connect(self._tree_timer.start)
+        self.cond_ramp.valueChanged.connect(self._tree_timer.start)
         self.gravity.currentIndexChanged.connect(self._tree_timer.start)
         self.turbulence.currentIndexChanged.connect(self._tree_timer.start)
         self.heat_tol.valueChanged.connect(self._tree_timer.start)
@@ -871,7 +896,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         lay = QVBoxLayout(page)
         lay.addWidget(self._hh("Zielgrößen (Goals)", "goals"))
         lay.addWidget(info_label(
-            "Wie in SolidWorks Flow: Die Zielgrößen werden in jeder Iteration aufgezeichnet. Sind alle mit "
+            "Die Zielgrößen werden in jeder Iteration aufgezeichnet. Sind alle mit "
             "„Konvergenz“ markierten in ihrem Analysefenster stabil (Schwankung kleiner als die Toleranz), endet "
             "die Strömungsrechnung. Temperaturgrößen entstehen in der Energierechnung und werden als Endwert "
             "ausgewiesen. Ohne Eintrag gelten Totaldruckverlust und mittlere Geschwindigkeit je Fluid."))
@@ -1343,6 +1368,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self.project = cp.ChtProject(name, path=path)
             self.project.save()
         self.geo = None
+        self._whole_again = False
         self._check_error = ""
         self.stop_preview()
         geo_file = self.project.geometry_dir() / "cht_geometry.json"
@@ -1427,13 +1453,26 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
 
     def _carried(self, old: ChtSetup, old_geo) -> ChtSetup:
         """Einstellungen nach einer neuen Zerlegung behalten, auch in den übrigen Simulationen."""
-        from cfd_studio.core.setup_carry import carry_setup
+        from cfd_studio.core.setup_carry import carry_setup, whole_flows
 
+        whole, self._whole_again = self._whole_again, False
         for name, sim in self.project.simulations.items():
             if sim.get("setup"):
                 sim["setup"] = carry_setup(ChtSetup.from_dict(sim["setup"]), old_geo, self.geo,
                                            default_setup(self.geo, with_boundaries=False))[0].to_dict()
         setup, lost = carry_setup(old, old_geo, self.geo, self._initial_setup())
+        if whole and old_geo.symmetry and not self.geo.symmetry:
+            for sim in self.project.simulations.values():
+                if sim.get("setup"):
+                    s = ChtSetup.from_dict(sim["setup"])
+                    whole_flows(s, old_geo, self.geo)
+                    sim["setup"] = s.to_dict()
+            doubled, kept_flows = whole_flows(setup, old_geo, self.geo)
+            self.log.appendPlainText(
+                "Ganzes statt halbes Modell: "
+                + (f"Durchsatz verdoppelt an {', '.join(doubled)}. " if doubled else "")
+                + (f"Durchsatz unverändert an {', '.join(kept_flows)}, bitte prüfen. " if kept_flows else "")
+                + "Wärmeströme an Wänden, Wärmequellen und Innenlüfter bitte prüfen.")
         if lost:
             self.log.appendPlainText("Nach dem Prüfen entfallen, weil es sie im Modell nicht mehr gibt: "
                                      + ", ".join(lost) + ".")
@@ -1473,13 +1512,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         Einstellungen übernehmen."""
         if self.project is None:
             return False
-        self.project.symmetry = symmetry
-        i = self.symmetry.findData(symmetry)
-        if i >= 0:
-            self.symmetry.setCurrentIndex(i)
+        self.project.symmetry = symmetry or "none"
+        self.symmetry.setCurrentIndex(max(0, self.symmetry.findData(self.project.symmetry)))
         self._pending_setup = setup
         return self.import_assembly(step)
 
+    _whole_again = False        # Import hat ein Halbmodell auf das ganze Modell zurückgestellt
     import_handler = None       # setzt das Hauptfenster: fragt bei einem einzelnen Körper, was er ist
 
     def pending_from_geometry(self, make) -> None:
@@ -1502,7 +1540,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 old_step = p.step_path()
                 previous = {"geo": self.geo, "step_file": p.step_file, "setup": self.current_setup().to_dict(),
                             "simulations": copy.deepcopy(p.simulations), "mesh_signature": p.mesh_signature,
-                            "discs": list(p.discs)}
+                            "discs": list(p.discs), "symmetry": p.symmetry}
                 # Scheitert die Zerlegung, kommt beides zurück: die Datei (auch bei gleichem Namen) und die Zerlegung
                 previous["files"] = tempfile.TemporaryDirectory(prefix="cfdstudio_modell_")
                 backup = Path(previous["files"].name)
@@ -1516,10 +1554,19 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         try:
             if before is not None:
                 before()
+            old_file = self.project.step_file
             self.project.import_step(Path(path))
         except Exception:
             self._restore_previous_model()
             raise
+        self._whole_again = False
+        # Ein Halbmodell gilt nur für das Modell, für das es eingestellt wurde; ein anderes wird ganz gerechnet
+        if old_file and self.project.step_file != old_file and self.symmetry.currentData() != "none":
+            self._whole_again = True
+            self.project.symmetry = "none"
+            self.symmetry.setCurrentIndex(max(0, self.symmetry.findData("none")))
+            self.log.appendPlainText("Neues Modell: Es wird ganz gerechnet. Ein Halbmodell bei Bedarf unter "
+                                     "„Geometrie“ → „Modell“ wieder einstellen.")
         if self.project.discs:                     # Deckel liegen an den Öffnungen des alten Modells
             self.log.appendPlainText(f"{len(self.project.discs)} selbst erstellte Deckel gehörten zum alten Modell und "
                                      "sind entfernt.")
@@ -1698,6 +1745,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self.solid_table.setRowCount(0)
         material_of = {b: s.material for s in setup.solids for b in s.bodies}
         self._known_props = {s.material: s.props() for s in setup.solids}
+        self._known_solids = {(s.material, frozenset(s.bodies)): s.name for s in setup.solids if self._meshed(s.name)}
         self._known_tables = {s.material: s.table for s in setup.solids if s.table}
         for b in g.bodies:
             r = self.solid_table.rowCount()
@@ -1747,10 +1795,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self.layers.setValue(int(setup.layers))
         self.layer_expansion.setValue(float(setup.layer_expansion))
         self.layer_final.setValue(float(setup.layer_final))
-        self.solver.setCurrentIndex(max(0, self.solver.findData(setup.solver)))
+        self.solver.setCurrentIndex(self.solver.findData("openfoam"))    # auch ältere Projekte mit eigenem Löser
         self.temp_dep.setChecked(bool(setup.temperature_dependent))
         self.solid_temp_dep.setChecked(bool(setup.solid_temperature_dependent))
         self.condensation.setChecked(bool(setup.condensation))
+        self.cond_start.setValue(int(setup.condensation_start))
+        self.cond_ramp.setValue(int(setup.condensation_ramp))
         self.gravity.setCurrentIndex(max(0, self.gravity.findData(setup.gravity or "")))
         self.turbulence.setCurrentIndex(max(0, self.turbulence.findData(setup.turbulence_model)))
         self.radiation.setCurrentIndex(max(0, self.radiation.findData(setup.radiation)))
@@ -2014,6 +2064,12 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         solids = solid_groups(g, materials, contacts, getattr(self, "_known_props", None), heat, part_fouling,
                               getattr(self, "_known_tables", None),
                               getattr(self, "_kept", {}).get("fixed_temperatures"))
+        # Ist das Netz schon nach anderen Namen aufgeteilt (Kommandozeile, KI-Assistent), bleiben sie: Sonst gälte es
+        # als veraltet
+        names = [getattr(self, "_known_solids", {}).get((s.material, frozenset(s.bodies)), s.name) for s in solids]
+        if len(set(names)) == len(names):
+            for s, name in zip(solids, names):
+                s.name = name
         walls = [ChtWallCondition(**vars(w)) for w in getattr(self, "walls", []) if w.targets]
         from cfd_studio.solver.goals import ChtGoal
 
@@ -2034,6 +2090,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                         temperature_dependent=self.temp_dep.isChecked(),
                         solid_temperature_dependent=self.solid_temp_dep.isChecked(),
                         condensation=self.condensation.isChecked(),
+                        condensation_start=self.cond_start.value(), condensation_ramp=self.cond_ramp.value(),
                         gravity=self.gravity.currentData() or "",
                         turbulence_model=self.turbulence.currentData() or "kOmegaSST",
                         radiation=self.radiation.currentData() or "off",
@@ -2191,10 +2248,14 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             "<b>OpenFOAM chtMultiRegionSimpleFoam</b> (Standard): Strömung und Wärme in einem gekoppelten Löser, "
             "temperaturabhängige Dichte (Auftrieb) – genauer bei großen Temperaturunterschieden, aber deutlich "
             "langsamer (Stunden bei großen Baugruppen). „Iterationen“ begrenzt die Rechnung.")
+        if getattr(self, "cond_start", None) is not None:
+            used = not own and self.condensation.isChecked()
+            self.cond_start.setEnabled(used)
+            self.cond_ramp.setEnabled(used)
         if not own and getattr(self, "condensation", None) is not None and self.condensation.isChecked():
-            self.solver_hint.setText(self.solver_hint.text() + "<br>Kondensation: Die Verdampfungswärme kommt aus "
-                                     "einem Vorlauf mit dem CFD-Studio-Löser und wirkt in OpenFOAM als Wärmequelle "
-                                     "in den Festkörpern (Wandkondensation gibt es in OpenFOAM nicht).")
+            self.solver_hint.setText(self.solver_hint.text() + "<br>Kondensation: an den Gaswänden mit Festkörper "
+                                     "dahinter, mit eigener OpenFOAM-Bibliothek. Startwerte "
+                                     "kommen nur von OpenFOAM.")
         if own and getattr(self, "turbulence", None) is not None and self.turbulence.currentData() != "kOmegaSST":
             self.solver_hint.setText(self.solver_hint.text() + "<br><font color='#b3261e'>Das gewählte "
                                      "Turbulenzmodell wirkt nur mit dem OpenFOAM-Löser.</font>")
@@ -2279,17 +2340,26 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         problem = ("Baugruppe importieren (Reiter „Projekt“)" if not p.step_file else
                    "Prüfung nicht bestanden: Klick zeigt den Grund" if self._check_error else
                    "Teile oder Deckel geändert: Geometrie neu prüfen" if self.geometry_stale() else "")
-        if problem or self.geo is None or folder_shown(self.settings, "geometry"):
+        # Körper ist selbst das Strömungsvolumen: kein Festkörper, sonst stünde das Bauteil nirgends im Baum
+        flow_only = self.geo is not None and self.geo.flow_volume and not self.geo.bodies
+        if problem or self.geo is None or flow_only or folder_shown(self.settings, "geometry"):
             gi = self._item(inputs, "Geometrie", "geometry", "geometry")
             step = Path(p.step_file).name if p.step_file else "keine Baugruppe"
             half = " (Halbmodell)" if self.geo is not None and self.geo.symmetry else ""
             geo_item = self._item(gi, f"Baugruppe: {step}{half}", "geometry", "geometry")
             if problem:
                 self._mark_missing(geo_item, problem)
+            if flow_only:
+                part = self._item(geo_item, f"{Path(step).stem} (Strömungsvolumen)", "geometry", "geometry",
+                                  ("bodies", tuple(f.key for f in self.geo.fluids)))
+                part.setToolTip(0, "Dieser Körper ist das Fluid selbst. Ein Rohr oder Gehäuse darum wird nicht "
+                                   "mitgerechnet.")
             if p.discs:
                 self._item(gi, "Deckel: " + ", ".join(d["name"] for d in p.discs), "lids", "lid")
         fl = self._item(inputs, "Fluidteilräume", "fluids", "regions")
         so = self._item(inputs, "Festkörpermaterial", "solids", "material")
+        if flow_only:
+            self._item(so, "keine Festkörper (nur Strömung)", "solids", "material")
         bc = self._item(inputs, "Randbedingungen", "fluids", "physics")
         gb = self._item(inputs, "Ziele", "goals", "goal")
         mi = self._item(inputs, "Vernetzung", "mesh", "mesh")
@@ -3052,8 +3122,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             menu.addAction("Deckel erstellen …", lambda: self.open_lids()).setEnabled(has_step)
             menu.addAction("Leckage suchen …", lambda: self.open_leak()).setEnabled(has_step)
             menu.addAction("Bereiche anzeigen", self._show_geometry).setEnabled(self.geo is not None)
-            menu.addAction("Von der Simulation ausschließen …", lambda: self.exclude_from_simulation()).setEnabled(
-                self.geo is not None and not self._busy())
+            menu.addAction("Bauteile ausschließen oder zurückholen …", lambda: self.exclude_from_simulation()).setEnabled(
+                bool(self._part_names()) and not self._busy())
             menu.addSeparator()
             menu.addAction("Vorlage anwenden …", lambda: self.apply_template()).setEnabled(
                 self.geo is not None and not self._busy())
@@ -3538,7 +3608,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
 
         if field not in set(data[0].fields):               # Temperatur gibt es erst mit der Energierechnung
             field = "U_mag"
-        params = {"field": field}
+        params = {"field": field, "own_scales": self.own_scales.isChecked()}
         if self.geo is not None and self.geo.symmetry:
             axis, side = self.geo.symmetry
             pos = self.cut_pos.value() / 100.0
@@ -3744,7 +3814,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         if visible and all(f.kind in PARAMETER_KINDS for f in visible):
             # nur Markierungen: Schnitt dazu zeichnen, sonst ist innen nichts zu sehen und nichts anzuklicken
             field = self.field_combo.currentData() or "T"
-            visible = [ResultFeature("cut", "Schnitt", params={"field": field, **self._cut_plane()})] + visible
+            visible = [ResultFeature("cut", "Schnitt", params={"field": field, "own_scales": self.own_scales.isChecked(),
+                                                                **self._cut_plane()})] + visible
         self._loaded_names, self._loaded_setup = [p.name for p in fluid_dirs + solid_dirs], s.get("setup")
         self.view3d.features = visible
         loaded = getattr(self, "_loaded_run", None) == name and self.view3d.data is not None
@@ -4322,37 +4393,51 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             self.worker.cancel()
 
     def exclude_from_simulation(self, names: list[str] | None = None, reanalyze: bool | None = None) -> bool:
-        """Bauteile (nach Namen) von der Simulation ausschließen: sie kommen in „Teile weglassen“ und fehlen nach
+        """Bauteile (nach Namen) von der Simulation ausschließen oder (nur im Fenster) zurückholen: Ausgeschlossene kommen in „Teile weglassen“ und fehlen nach
         dem nächsten Zerlegen im Modell. Ohne ``names`` öffnet sich das Auswahlfenster (mit Vorschlag für
         Schrauben und Kleinteile; in der Grafik markierte Teile sind vorgewählt). ``reanalyze``: sofort neu
         zerlegen (None = nachfragen)."""
-        if self.project is None or self.geo is None or self._busy():
+        if self.project is None or not self._part_names() or self._busy():
             return False
+        current = [w.strip() for w in self.ignore.text().split(";") if w.strip()]
         if names is None:
-            from cfd_studio.ui.exclude_dialog import ExcludePartsDialog
+            from types import SimpleNamespace
 
-            sel = [self.geo.body(k).name for k in self._selected_bodies() if any(b.key == k for b in self.geo.bodies)]
-            dlg = ExcludePartsDialog(self.geo, sel, self)
+            from cfd_studio.ui.exclude_dialog import ExcludePartsDialog
+            from cfd_studio.ui.geometry_tools import ignore_words
+
+            every = self._part_names()
+            model = self.geo or SimpleNamespace(bodies=[SimpleNamespace(key=f"teil{i}", name=p["name"], volume=p["volume"])
+                                                        for i, p in enumerate(self.preview.parts)])
+            sel = [b.name for b in self.geo.bodies if b.key in self._selected_bodies()] if self.geo is not None else []
+            dlg = ExcludePartsDialog(model, sel, self, excluded=[n for n in every if name_matches(n, current)])
             if not dlg.exec():
                 return False
-            names = dlg.names()
-            names = [exact_word(n, self._part_names()) for n in names]
-        names = [n.replace(";", " ").strip() for n in names if n and n.strip()]
-        current = [w.strip() for w in self.ignore.text().split(";") if w.strip()]
-        new = [n for n in dict.fromkeys(names) if n not in current]
-        if not new:
+            words = ignore_words(dlg.names(), every, current)
+        else:
+            names = [n.replace(";", " ").strip() for n in names if n and n.strip()]
+            words = current + [n for n in dict.fromkeys(names) if n not in current]
+        if words == current:
             return False
-        self.ignore.setText("; ".join(current + new))
-        self.project.ignore = current + new
+        parts = list(dict.fromkeys(self._part_names()))
+        before = [n for n in parts if name_matches(n, current)]
+        after = [n for n in parts if name_matches(n, words)]
+        back = [n for n in before if n not in after]
+        out = [n for n in after if n not in before] or ([] if back else [w for w in words if w not in current])
+        self.ignore.setText("; ".join(words))
+        self.project.ignore = words
         self.project.save()
-        self.log.appendPlainText(f"Von der Simulation ausgeschlossen: {', '.join(new)}")
+        changes = ([f"Von der Simulation ausgeschlossen: {', '.join(out)}"] if out else []) + (
+            [f"In die Simulation zurückgeholt: {', '.join(back)}"] if back else [])
+        for line in changes:
+            self.log.appendPlainText(line)
         self._fill_part_tree()
         self._describe_geometry()
         if reanalyze is None:
             answer = QMessageBox.question(
-                self, "CFD Studio", f"{len(new)} Bauteilname(n) ausgeschlossen. Die Baugruppe muss neu zerlegt werden, "
-                "damit sie fehlen. Fluide, Werkstoffe und Randbedingungen bleiben erhalten.\n\n"
-                "Jetzt neu zerlegen?", QMessageBox.Yes | QMessageBox.No)
+                self, "CFD Studio", "\n".join(changes) + "\n\nDie Baugruppe muss neu zerlegt werden, damit das gilt. "
+                "Fluide, Werkstoffe und Randbedingungen bleiben erhalten; zurückgeholte Teile bekommen den "
+                "vorgeschlagenen Werkstoff.\n\nJetzt neu zerlegen?", QMessageBox.Yes | QMessageBox.No)
             reanalyze = answer == QMessageBox.Yes
         if reanalyze:
             self.start_analysis()
@@ -4486,6 +4571,10 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         self.stage_changed.emit("Netz wird erzeugt …")
         self._start("mesh", job, runner)
 
+    def _meshed(self, region: str) -> bool:
+        """Gibt es im Netz des Projekts diesen Bereich?"""
+        return self.project.path is not None and (self.project.mesh_dir() / "constant" / region).is_dir()
+
     @staticmethod
     def _mesh_signature(setup: ChtSetup) -> str:
         d = {"cell": setup.cell_size, "level": setup.surface_level, "stretch": setup.axial_stretch,
@@ -4562,6 +4651,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
                 if not pending and old_geo is not None and self.project.setup:
                     self._fill_tables(self._carried(ChtSetup.from_dict(self.project.setup), old_geo))
                 else:
+                    self._whole_again = False
                     self._fill_tables(ChtSetup.from_dict(pending) if pending else self._initial_setup())
             except Exception as exc:  # noqa: BLE001 – Vorgaben passen nicht zur Zerlegung: Vorschlag verwenden
                 self.log.appendPlainText(f"Einstellungen passen nicht zur Baugruppe ({exc}) – Vorschlag des Programms "
@@ -4627,9 +4717,10 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
     def _restore_previous_model(self) -> None:
         """Das neu eingelesene Modell ließ sich nicht zerlegen: mit dem bisherigen weiterarbeiten."""
         previous, self._previous_model, self._carry = getattr(self, "_previous_model", None), None, None
+        self._whole_again = False
         if not previous or self.project is None:
             return
-        for key in ("step_file", "setup", "simulations", "mesh_signature", "discs"):
+        for key in ("step_file", "setup", "simulations", "mesh_signature", "discs", "symmetry"):
             setattr(self.project, key, previous[key])
         backup = Path(previous["files"].name)
         try:
@@ -4860,7 +4951,8 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
         elif view == "streamlines":
             dirs, rhos = fluid_dirs, dens
             feats = [ResultFeature("trajectories", "Stromlinien",
-                                   params={"field": self.field_combo.currentData() or "T", "count": 80})]
+                                   params={"field": self.field_combo.currentData() or "T", "count": 80,
+                                           "own_scales": self.own_scales.isChecked()})]
             caption = f"Stromlinien, gefärbt nach {self.field_combo.currentText()}"
         elif view == "wall_flux":
             dirs, rhos = fluid_dirs, dens
@@ -4869,7 +4961,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
             caption = "Wandwärmestromdichte (+ = ins Fluid)"
         else:
             dirs, rhos = fluid_dirs + solid_dirs, dens + [None] * len(solid_dirs)
-            params = {"field": self.field_combo.currentData() or "T"}
+            params = {"field": self.field_combo.currentData() or "T", "own_scales": self.own_scales.isChecked()}
             if self.geo is not None and self.geo.symmetry:     # Halbmodell: Schnitt an der Symmetrieebene
                 axis, side = self.geo.symmetry
                 pos = self.cut_pos.value() / 100.0
@@ -4971,7 +5063,7 @@ class ChtPanel(DevicesMixin, BoundaryMixin, GeometryMixin, FlowMixin, FemMixin, 
 
             cv = display_conversion("T") or (1.0, 0.0, "°C")
             for _name, w, t_dew in walls:
-                p.add_mesh(_conv(w, "T"), scalars="T", preference="cell", cmap="solidworks",
+                p.add_mesh(_conv(w, "T"), scalars="T", preference="cell", cmap="inferno",
                            clim=(t_lo + cv[1], max(t_hi, t_lo + 1e-6) + cv[1]),
                            opacity=0.85, show_scalar_bar=first,
                            scalar_bar_args={"title": f"Wandtemperatur [{cv[2]}]", "color": "black", "vertical": True,

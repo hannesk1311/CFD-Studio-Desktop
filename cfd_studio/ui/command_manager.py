@@ -1,6 +1,6 @@
-"""Befehlsleiste wie der CommandManager in SolidWorks Flow Simulation.
+"""Befehlsleiste wie der CommandManager in SolidWorks.
 
-Ein Reiter „Flow Simulation“ unter der Leiste, darüber Gruppen aus Spalten: bis zu drei kleine Knöpfe
+Gruppen aus Spalten: bis zu drei kleine Knöpfe
 übereinander (Symbol neben Text) oder ein großer Knopf (Symbol über Text), mit Pfeil für die Auswahl.
 Die Befehle sind ``QAction``s; bedienbar und sichtbar gelten damit für Leiste und Menü gemeinsam.
 
@@ -15,7 +15,7 @@ from typing import Callable
 from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPolygonF
 from PySide6.QtWidgets import (
-    QFrame, QMenu, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QTabBar, QToolBar, QToolButton,
+    QFrame, QMenu, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolBar, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -318,9 +318,7 @@ class Ribbon(QWidget):
 
 
 class CommandManager(QToolBar):
-    """Die Leiste im Hauptfenster: Befehle oben, darunter der Reiter wie in SolidWorks."""
-
-    TAB = "Flow Simulation"
+    """Die Leiste im Hauptfenster."""
 
     def __init__(self, groups: list, parent: QWidget | None = None):
         super().__init__("Befehlsleiste", parent)
@@ -334,15 +332,7 @@ class CommandManager(QToolBar):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.ribbon = Ribbon(groups)
-        self.tab_bar = QTabBar()
-        self.tab_bar.setObjectName("commandTabs")
-        self.tab_bar.setShape(QTabBar.RoundedSouth)
-        self.tab_bar.setDrawBase(False)
-        self.tab_bar.setExpanding(False)
-        self.tab_bar.setFocusPolicy(Qt.NoFocus)
-        self.tab_bar.addTab(self.TAB)
         lay.addWidget(self.ribbon)
-        lay.addWidget(self.tab_bar)
         self.addWidget(box)
 
     def button(self, key: str) -> RibbonButton:
@@ -357,8 +347,4 @@ QWidget#ribbon {{ background: {theme.BG_0}; border-bottom: 1px solid {theme.LINE
 QWidget#ribbon QToolButton {{ padding: 0; }}
 QFrame#ribbonSeparator {{ background: {theme.LINE}; border: 0; }}
 QMenu::icon:checked {{ background: {theme.SEL}; border: 1px solid {theme.ACCENT}; border-radius: 2px; }}
-QTabBar#commandTabs::tab {{ background: {theme.BG_1}; color: {theme.TEXT_2}; padding: 3px 14px; border: 0;
-    border-right: 1px solid {theme.LINE}; border-top: 2px solid transparent; }}
-QTabBar#commandTabs::tab:selected {{ background: {theme.BG_0}; color: {theme.TEXT};
-    border-top-color: {theme.ACCENT}; }}
 """

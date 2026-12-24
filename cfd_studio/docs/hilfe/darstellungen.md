@@ -73,8 +73,24 @@ Alles lässt sich frei kombinieren:
   der Wand vorliegen; an der Wand ist die Geschwindigkeit null.
 - **Farbstufen:** Zahl der Stufen, mit Feld oder Schieber. Neue Darstellungen
   beginnen mit 20; „stufenlos“ (0) gibt einen weichen Verlauf.
+- **Eigene Farbskala je Fluid:** Jedes Fluid bekommt eine eigene Skala mit
+  eigenem Farbverlauf. So wird auch die kleine Erwärmung des Wassers neben
+  heißem Abgas sichtbar. Festkörper teilen sich die Skala mit dem Fluid, dessen
+  Werte am weitesten auseinanderliegen. Bei neuen Darstellungen ist das an, in
+  alten Projekten bleibt es aus.
 - **Feste Farbskala:** kleinster und größter Wert von Hand, z. B. um zwei
-  Läufe zu vergleichen.
+  Läufe zu vergleichen. Mit eigenen Skalen gilt sie für alle Fluide der
+  Darstellung; eine einzelne Skala stellst du per Rechtsklick auf sie ein.
+- **Farbverläufe:** Temperatur „inferno“ (dunkel → gelb), Strömungsgrößen
+  „turbo“ (blau → rot), weitere Fluide „viridis“. Andere, auch der bisherige
+  Verlauf „solidworks“, per Rechtsklick auf die Farbskala.
+
+## Schnitt: eigener Schnitt je Fluidbereich
+
+Unter **Auswahl → Bereich** zeigt ein Schnitt nur ein Fluid oder einen
+Festkörper statt aller Bereiche. Mit einem Schnitt je Bereich bekommt jedes
+Fluid seine eigene Ebene, Größe und Farbskala, z. B. das Abgas mit der
+Geschwindigkeit in der Mitte und das Wasser mit der Temperatur weiter außen.
 
 ## Schnitt: Lage der Ebene
 
@@ -232,6 +248,9 @@ Bei Baugruppen stehen **Min** und **Max** der Farbskala auch direkt links unter
 **Ergebnis** („Farbskala Temperatur“). Wert eingeben und mit Enter übernehmen;
 **Automatisch** nimmt wieder den kleinsten und größten Wert des Ergebnisses.
 Werte außerhalb des Bereichs erscheinen in der Farbe des jeweiligen Endes. Die
+Felder gelten für die erste gezeigte Skala, weitere stellst du per Rechtsklick
+auf sie ein. **Eigene Farbskala je Fluid** schaltet zwischen einer Skala je
+Fluid und einer gemeinsamen um. Die
 feste Skala bleibt beim Wechsel von Lauf und Darstellung (Schnitt,
 Stromlinien, Festkörperoberflächen) erhalten – praktisch, um Läufe mit
 derselben Skala zu vergleichen.

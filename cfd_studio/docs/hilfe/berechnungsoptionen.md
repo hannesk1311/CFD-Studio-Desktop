@@ -35,7 +35,7 @@ und [Netzstudie](netzstudie_baugruppe.md). Der Reiter hat deshalb keine Einstell
 
 | Parameter | Bedeutung |
 |---|---|
-| Löser | OpenFOAM oder CFD Studio (Baugruppe), siehe [Rechensteuerung](rechensteuerung_baugruppe.md) |
+| Löser | OpenFOAM, siehe [Rechensteuerung](rechensteuerung_baugruppe.md) |
 | Energie: Konvektion 2. Ordnung | nur CFD-Studio-Löser |
 | Vorherige Ergebnisse heranziehen | Start aus den Feldern des letzten passenden Laufs |
 | Eigene Starttemperaturen | nur OpenFOAM: Starttemperatur der Fluide und Festkörper |

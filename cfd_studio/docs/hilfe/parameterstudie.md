@@ -42,7 +42,7 @@ Turbulenzmodell, Strahlung und Löser.
    verletzen, werden in der Rangliste markiert und nie als bester Fall genannt.
 4. Ergebnis im Reiter **Fallstudie**: Tabelle, Diagramm, CSV-Export.
 
-Hinweise: Jeder Fall ist ein eigener Lauf. Mit dem eigenen Löser dauert er
-Minuten, mit OpenFOAM länger. Das Ergebnis ist nur so gut wie die Rechnung
+Hinweise: Jeder Fall ist ein eigener Lauf mit OpenFOAM, je nach Netz Minuten bis
+Stunden. Das Ergebnis ist nur so gut wie die Rechnung
 je Fall; der Optimierer findet bei mehreren Minima nur ein lokales.
 Auf der Kommandozeile: `fallstudie`, `optimieren`.

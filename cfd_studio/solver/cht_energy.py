@@ -253,7 +253,6 @@ def solve_cht(fluids: list[RegionInput], solids: list[SolidInput], write: bool =
             break
         q_prev = q
     out.property_iterations = k + 1
-    out.cond_sources = src            # Kondensationswärme je Festkörperzelle (W), für OpenFOAM (None ohne Kondensation)
     return out
 
 
@@ -338,7 +337,7 @@ def _solve_cht_once(fluids: list[RegionInput], solids: list[SolidInput], write: 
             used[k1][f1] = True
             used[k2][f2] = True
             links.append((n_f + k1, n_f + k2, s1.bcells[f1], s2.bcells[f2], gval, None))
-    if not any(a < n_f for a, *_ in links):
+    if sols and not any(a < n_f for a, *_ in links):          # reine Strömung ohne Festkörper: nichts zu koppeln
         raise ValueError("Keine Grenzfläche zwischen Fluid und Festkörper gefunden")
     # Außenflächen mit Wandbedingung: (Bereich, Zellen, Flächen, Fläche, Serienwiderstand, Bedingung, Fluid-Flächen)
     bcs = []
@@ -365,7 +364,8 @@ def _solve_cht_once(fluids: list[RegionInput], solids: list[SolidInput], write: 
         vals += [gval, gval, -gval, -gval]
     n = int(offsets[-1])
     a = sp.block_diag([g.a for g in regs] + [s.a for s in sols], format="csr")
-    a = a + sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+    if links:
+        a = a + sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
     a = a.tocsr()
     rhs0 = np.concatenate([g.rhs for g in regs]
                           + [s.spec.heat_power * s.volumes / max(float(s.volumes.sum()), 1e-30)

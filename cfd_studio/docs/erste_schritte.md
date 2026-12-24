@@ -31,20 +31,16 @@ Links im Analysebaum unter **Ergebnisse**:
 ## 1c. Wärmetauscher ausprobieren
 
 **Hilfe → Beispiel Wärmetauscher öffnen** legt einen
-Doppelrohr-Wärmetauscher an:
+Rohrbündel-Wärmetauscher (Halbmodell) an:
 
-- innen warmes Wasser 60 °C
-- außen kaltes Wasser 20 °C im Gegenstrom
+- in 19 Stahlrohren heißes Abgas, 300 °C, 144 kg/h
+- im Mantel Wasser, 60 °C, 12 l/min, im Gegenstrom
 
-Dann „Berechnung starten“ (einige Minuten). Unter *Kennwerte und Diagramme*
-stehen übertragene Wärme, Wirkungsgrad und die Temperaturen beider Seiten.
-Für einen eigenen Wärmetauscher unter **Fluid-Teilgebiete** für jede Seite ein
-Fluidvolumen (STEP) hinzufügen.
+Netz und Ergebnis liefert das Beispiel mit, es ist sofort zum Ansehen bereit.
 
 ## 1d. Wärmetauscher aus einer Baugruppe (mit Festkörpern)
 
-Für echte Wärmetauscher mit Wänden, Rippen und mehreren Werkstoffen, so wie
-in SolidWorks Flow Simulation mit „Wärmeleitung in Festkörpern“:
+Für echte Wärmetauscher mit Wänden, Rippen und mehreren Werkstoffen:
 
 Alles läuft im normalen Hauptfenster, mit derselben Befehlsleiste wie bei
 einem einzelnen Fluid – es gibt nur mehr Einstellungen (Fluidteilräume,

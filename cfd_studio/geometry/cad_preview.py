@@ -187,7 +187,6 @@ def build_preview(step: Path, work: Path) -> CadPreview:
         size = float((ext[3:] - ext[:3]).max())
         tris, todo = _occ_triangulation(gmsh, order, size / 40, work)
         exact = set(tris)                                    # hier zeigen die Dreiecke sicher aus dem Material
-        (work / "zerlegt.brep").unlink(missing_ok=True)
         if todo:
             tris.update(_gmsh_triangles(gmsh, todo, size / 60))
         number = {f: k for k, f in enumerate(order)}

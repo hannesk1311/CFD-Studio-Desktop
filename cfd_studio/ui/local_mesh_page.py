@@ -24,6 +24,8 @@ from cfd_studio.ui.tree_help import page_heading
 from cfd_studio.ui.widgets import double_spin, info_label
 
 MAX_CHT_LEVEL = 9           # Stufen 0 … 9 wie in SolidWorks Flow
+DRAG_HINT = ("In der Grafik ziehen: Pfeile an den Flächen ändern die Größe, Kugel und Achspfeile in der Mitte "
+             "verschieben den Quader. Esc bricht das Ziehen ab.")
 
 
 class _NoWheel(QObject):
@@ -126,6 +128,7 @@ class LocalMeshPage(QWidget):
         self._loading = False
         self._hooked = False
         self._drawn = False                  # ein Quader ist gerade in der Grafik
+        self._typed: dict[int, float] = {}   # getippte Grenzen, die noch keinen gültigen Quader ergeben
         self._name = ""
         lay = QVBoxLayout(self)
         lay.addWidget(page_heading("Lokales Netz", "mesh", True))
@@ -165,6 +168,7 @@ class LocalMeshPage(QWidget):
         self.hull_btn.setToolTip("Quader um die angehakten Bauteile (ohne Haken: um alle)")
         self.hull_btn.clicked.connect(self._set_hull)
         bl.addWidget(self.hull_btn)
+        bl.addWidget(info_label(DRAG_HINT))
         sel.content.addWidget(self.box_widget)
         cl.addWidget(sel)
 
@@ -219,6 +223,7 @@ class LocalMeshPage(QWidget):
         """Eintrag ``index`` der lokalen Netze anzeigen (ohne ihn zu ändern)."""
         mesh, geo = self.panel.local_meshes[index], self.panel.geo
         self.mesh, self.index, self._geo, self._name = mesh, index, geo, mesh.name
+        self._typed = {}
         self._loading = True
         try:
             self.none_label.setVisible(False)
@@ -256,10 +261,13 @@ class LocalMeshPage(QWidget):
         here = next((i for i, m in enumerate(meshes) if m is self.mesh), None)
         if here is not None and self._geo is self.panel.geo:
             self.index = here
-        elif 0 <= self.index < len(meshes):
+            return
+        if 0 <= self.index < len(meshes):
             self.load(self.index)
         else:
             self.clear()
+        if self._drawn or self.box():                  # der Quader in der Grafik gehörte zum alten Eintrag
+            self.redraw()
 
     def showEvent(self, event) -> None:  # noqa: N802 – Qt
         self.sync()
@@ -298,6 +306,8 @@ class LocalMeshPage(QWidget):
             problems.append("Noch kein Bauteil gewählt – so wirkt das lokale Netz nicht.")
         elif not (m.fluid_level or m.solid_level or m.surface_level or (m.gap_cells and m.bodies)):
             problems.append("Alle Stufen 0: keine Verfeinerung.")
+        if self._typed:
+            problems.append("Noch nicht übernommen: Beim Quader muss das Maximum größer als das Minimum sein.")
         if max(m.fluid_level, m.solid_level, m.surface_level) >= 7:
             problems.append("Hohe Stufen erzeugen sehr viele Zellen – geschätzte Netzgröße beachten.")
         self.warning.setText("\n".join(problems))
@@ -343,21 +353,39 @@ class LocalMeshPage(QWidget):
         return (*(min(b[k] for b in bounds) for k in range(3)), *(max(b[k + 3] for b in bounds) for k in range(3)))
 
     def _set_hull(self) -> None:
-        for spin, v in zip(self.box_spins, self._hull(self._checked())):
-            spin.setValue(1000.0 * v)
+        if self.mesh is not None and self.by_box.isChecked():
+            self.take_box(list(self._hull(self._checked())))
 
     def _on_box(self, index: int, value_mm: float) -> None:
         if self._loading or self.mesh is None or not self.by_box.isChecked() or not self.mesh.box:
             return
-        box = list(self.mesh.box)
-        box[index] = value_mm / 1000.0
+        self._typed[index] = value_mm / 1000.0
+        box = [self._typed.get(i, v) for i, v in enumerate(self.mesh.box)]
+        if any(box[k] >= box[k + 3] for k in range(3)):      # umgestülpt: erst mit der nächsten Eingabe gültig
+            self._show_warning()
+            return
+        self._typed = {}
         self._write("box", box)
+        self.redraw()
+
+    def show_box(self, box) -> None:
+        """Quader in die Felder schreiben, ohne ihn zu übernehmen (solange die Maus zieht)."""
+        self._typed = {}
+        loading, self._loading = self._loading, True
+        self._fill_box(box)
+        self._loading = loading
+
+    def take_box(self, box) -> None:
+        """Ganzen Quader auf einmal übernehmen (in der Grafik losgelassen, Hüllquader)."""
+        self.show_box(box)
+        self._write("box", list(box))
         self.redraw()
 
     def _on_mode(self, box: bool) -> None:
         if self._loading or self.mesh is None:
             self._show_mode()
             return
+        self._typed = {}
         if box:
             values = list(self._hull(self.mesh.bodies))
             self._loading = True
@@ -379,6 +407,17 @@ class LocalMeshPage(QWidget):
         panel = self.panel
         return (self.mesh is not None and panel.sidebar.is_open()
                 and panel.pages.currentIndex() == panel.page_index["local"])
+
+    def box(self) -> list | None:
+        """Quader zum Ziehen in der Grafik; ``None``, wenn die Seite zu oder das Netz weg ist."""
+        if not self.active() or self._geo is not self.panel.geo or not self.mesh.box:
+            return None
+        return self.mesh.box if any(m is self.mesh for m in self.panel.local_meshes) else None
+
+    def _left(self, *_args) -> None:
+        """Seite geschlossen oder gewechselt: der Quader verschwindet aus der Grafik."""
+        if self._drawn and not self.active():
+            self.redraw()
 
     def mark(self) -> None:
         """Gewählte Bauteile in der Grafik gelb zeigen."""
@@ -425,7 +464,9 @@ def edit(panel, index: int, undo=None) -> bool:
     page = panel.local_page
     if not page._hooked:
         page._hooked = True
-        panel.sidebar.closed.connect(lambda _ok: page.redraw() if page._drawn else None)
+        panel.sidebar.closed.connect(page._left)
+        panel.pages.currentChanged.connect(page._left)
+        panel.view3d.boxes.connect_page(page.box, page.show_box, page.take_box)
     undo = undo or snapshot(panel)
     page.load(index)
     panel.local_list.setCurrentRow(index)
@@ -469,17 +510,18 @@ def overlays(panel) -> list[dict]:
     page = getattr(panel, "local_page", None)
     if page is None:
         return []
-    page._drawn = page.active() and bool(page.mesh.box)
-    if not page._drawn:
+    b = page.box()
+    page._drawn = b is not None
+    if b is None:
         return []
     import pyvista as pv
 
     from cfd_studio.postprocessing.visualization import REFINE_COLOR
+    from cfd_studio.ui.box_tools import BODY, EDGES
 
-    b = page.mesh.box
     shape = pv.Box(bounds=(b[0], b[3], b[1], b[4], b[2], b[5]))
-    return [{"mesh": shape, "color": REFINE_COLOR, "opacity": 0.3},
-            {"mesh": shape.extract_feature_edges(45), "color": REFINE_COLOR, "width": 3}]
+    return [{"mesh": shape, "color": REFINE_COLOR, "opacity": 0.3, "name": BODY, "region": True},
+            {"mesh": shape.extract_feature_edges(45), "color": REFINE_COLOR, "width": 3, "name": EDGES}]
 
 
 def pick(panel, patch: str) -> bool:
@@ -507,6 +549,7 @@ class RefinementPage(QWidget):
         self._defaults: dict = {}
         self._new = False
         self._loading = False
+        self._hooked = False
         lay = QVBoxLayout(self)
         lay.addWidget(page_heading("Lokales Netz", "mesh"))
 
@@ -539,6 +582,8 @@ class RefinementPage(QWidget):
         self.radius_label = QLabel("Radius")
         self.shape_form.addRow(self.radius_label, self.radius)
         sel.content.addLayout(self.shape_form)
+        self.drag_hint = info_label(DRAG_HINT)
+        sel.content.addWidget(self.drag_hint)
         lay.addWidget(sel)
 
         ref = CollapsibleGroup("Zellenverfeinerung")
@@ -633,6 +678,7 @@ class RefinementPage(QWidget):
         self.faces.setVisible(faces)
         self.pick_hint.setVisible(faces)
         self.distance.setVisible(faces)
+        self.drag_hint.setVisible(kind == "box")
         titles = {"box": ("Minimum", "Maximum"), "cylinder": ("Achse Anfang", "Achse Ende"),
                   "sphere": ("Mittelpunkt", "")}.get(kind, ("", ""))
         for (label, box, _spins), title in zip(self.points.values(), titles):
@@ -696,6 +742,30 @@ class RefinementPage(QWidget):
         w = self.window_
         return w.sidebar.is_open() and w.pages.currentWidget().widget() is self
 
+    # ---------------------------------------------------------------- Quader in der Grafik ziehen
+    def box(self) -> list | None:
+        """Quader zum Ziehen (immer der zuletzt gültige); ``None``, wenn die Seite zu oder das Netz weg ist."""
+        r = self.current
+        if r is None or r.kind != "box" or not self.active():
+            return None
+        return [*r.point1, *r.point2] if any(m is r for m in self.window_.mesh_panel.refinements) else None
+
+    def show_box(self, box) -> None:
+        """Quader in die Felder schreiben, ohne ihn zu übernehmen (solange die Maus zieht)."""
+        self.values.update(point1=tuple(box[:3]), point2=tuple(box[3:]))
+        self._fill_shape()
+
+    def take_box(self, box) -> None:
+        """In der Grafik losgelassen: übernehmen."""
+        self.show_box(box)
+        self._apply()
+
+    def _left(self, *_args) -> None:
+        """Seite geschlossen oder gewechselt: die Griffe verschwinden aus der Grafik."""
+        view = self.window_.view3d
+        if view.boxes.grips and view.boxes.bounds() is None and view.mode == "geometry":
+            view.render()
+
 
 def snapshot_single(window):
     """✗ für das Einzelfluid: lokale Netze wie jetzt."""
@@ -722,6 +792,11 @@ def edit_single(window, kind: str, index: int | None, page_index: int) -> None:
     undo = snapshot_single(window)
     existing = window.mesh_panel.refinements[index] if index is not None else None
     page = window.local_page
+    if not page._hooked:
+        page._hooked = True
+        window.sidebar.closed.connect(page._left)
+        window.pages.currentChanged.connect(page._left)
+        window.view3d.boxes.connect_page(page.box, page.show_box, page.take_box)
     window.tree.select_page("mesh")
     page.load(kind, existing)
     window.pages.setCurrentIndex(page_index)

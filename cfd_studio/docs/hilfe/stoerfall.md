@@ -3,6 +3,9 @@
 **Wozu:** Was passiert, wenn ein Fluid stehen bleibt? Wird das Wasser zu
 heiß, kocht es?
 
+> **Derzeit nur für ältere Läufe:** Störfall und Lastprofil brauchen einen Lauf des CFD-Studio-Lösers. Neue Rechnungen
+> laufen mit OpenFOAM, dafür gibt es beides noch nicht.
+
 ## So geht's
 
 1. Einen stationären Lauf rechnen.

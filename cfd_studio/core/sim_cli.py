@@ -37,7 +37,12 @@ def project(folder: Path):
     files = sorted(Path(folder).glob("*.cfdcht"))
     if not files:
         sys.exit(f"Kein Projekt in {folder} – zuerst: sim.py neu {folder} <step>")
-    return cp.load(files[0])
+    p = cp.load(files[0])
+    if p.setup and int(p.setup.get("n_processes") or 1) > 1:          # z. B. Projekt von einem größeren Rechner
+        from cfd_studio.core.resource_manager import physical_cores
+
+        p.setup["n_processes"] = min(int(p.setup["n_processes"]), physical_cores())
+    return p
 
 
 def geometry(p):
@@ -180,6 +185,13 @@ def check_setup_change(ch: dict, current: dict) -> dict:
         sys.exit("Setup-Änderung muss ein JSON-Objekt sein.")
     errs = []
     ch = _rename(ch, SETUP_ALIASES)
+    if isinstance(ch.get("n_processes"), int):                 # nur physische Kerne, wie in der Oberfläche
+        from cfd_studio.core.resource_manager import physical_cores
+
+        if ch["n_processes"] > physical_cores():
+            print(f"Hinweis: {ch['n_processes']} Prozesse gewünscht, der Rechner hat {physical_cores()} physische "
+                  f"Kerne. Es gelten {physical_cores()}.")
+            ch["n_processes"] = physical_cores()
     top = {f.name for f in fields(ChtSetup)} | {"fluid_aenderung", "zelle_mm"}
     errs += [f"unbekannter Schlüssel „{k}“" for k in ch if k not in top]
     fluid_ok = {f.name for f in fields(ChtFluidSetup)} | FLUID_EXTRA
@@ -493,12 +505,12 @@ def cmd_rechnen(a):
         s.iterations = a.iterationen
     rd = p.new_run_dir(); p.save()
     t = time.time()
-    if a.openfoam or (s.solver == "openfoam" and not a.cfdstudio):     # Standard: Löser aus dem Setup
+    if a.openfoam or not a.cfdstudio:     # immer OpenFOAM, auch bei älteren Projekten mit eigenem Löser
         s.solver = "openfoam"
         r = runner()
         if a.kaltstart:
             start = None
-        else:                      # wie in der Oberfläche: Startwerte aus dem CFD-Studio-Löser, dann OpenFOAM
+        else:                      # wie in der Oberfläche: zuerst nur die Strömung (Startwerte), dann alles gekoppelt
             from cfd_studio.core.cht_workflow import openfoam_start_values
             start = openfoam_start_values(geo, p.geometry_dir(), s, p.mesh_dir(), rd, r, say_filter,
                                           s.n_processes, None)
@@ -848,7 +860,7 @@ def main():
     x = sub.add_parser("netz"); x.add_argument("ordner"); x.add_argument("--nachbereitung", action="store_true")
     x = sub.add_parser("netzbilder"); x.add_argument("ordner")
     x = sub.add_parser("rechnen"); x.add_argument("ordner"); x.add_argument("--openfoam", action="store_true"); x.add_argument("--kaltstart", action="store_true")
-    x.add_argument("--cfdstudio", action="store_true", help="eigener schneller Löser statt OpenFOAM (Standard)")
+    x.add_argument("--cfdstudio", action="store_true", help="eigener Löser statt OpenFOAM (nur für Vergleiche)")
     x.add_argument("--iterationen", type=int)
     for name in ("fallstudie", "optimieren"):
         x = sub.add_parser(name); x.add_argument("ordner")

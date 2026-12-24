@@ -137,29 +137,37 @@ def detect_local_hardware() -> Hardware:
 DEFAULT_PROCESSES = 5        # Standard für „Prozesse (Kerne)“ (Oberfläche und neue Projekte)
 
 
-def default_processes() -> int:
-    """Standard-Prozesszahl: ``DEFAULT_PROCESSES``, nie mehr als logische Prozessoren."""
-    return max(1, min(DEFAULT_PROCESSES, os.cpu_count() or 1))
+def physical_cores() -> int:
+    """Physische Kerne dieses Rechners, nie mehr als das Betriebssystem Prozessoren meldet."""
+    logical = os.cpu_count() or 1
+    try:
+        return min(max(1, int(_local_cores() or logical)), logical)
+    except Exception:  # noqa: BLE001 – Erkennung fehlgeschlagen
+        return logical
 
 
 @functools.lru_cache(maxsize=1)
+def _local_cores() -> int:
+    return detect_local_hardware().physical_cores
+
+
+def default_processes() -> int:
+    """Standard-Prozesszahl: ``DEFAULT_PROCESSES``, nie mehr als physische Kerne."""
+    return max(1, min(DEFAULT_PROCESSES, physical_cores()))
+
+
 def process_limits() -> tuple[int, int, str]:
     """(Höchstzahl, Vorschlag, Hinweistext) für „Prozesse (Kerne)“.
 
-    Höchstens so viele Prozesse wie logische Prozessoren: mehr rechnet nur langsamer (und brach mit
-    Open MPI 5 ohne ``--oversubscribe`` ab). Standard: ``DEFAULT_PROCESSES`` (5), auf kleineren Rechnern
-    die Zahl der Prozessoren. WSL sieht standardmäßig alle logischen Prozessoren, ``processors=`` in der
-    .wslconfig kann das begrenzen."""
-    logical = os.cpu_count() or 1
-    try:
-        physical = max(1, int(detect_local_hardware().physical_cores or logical))
-    except Exception:  # noqa: BLE001 – Erkennung ist nur ein Vorschlag
-        physical = logical
-    physical = min(physical, logical)
-    tip = (f"Dieser Rechner: {physical} Kerne, {logical} logische Prozessoren. Am schnellsten ist meist "
-           f"die Zahl der echten Kerne ({physical}); mehr Prozesse als Kerne machen die Rechnung langsamer. "
-           "Begrenzt WSL die Prozessoren (.wslconfig „processors=“), höchstens diese Zahl wählen.")
-    return logical, default_processes(), tip
+    Höchstens so viele Prozesse wie **physische** Kerne: OpenFOAM ist durch die Speicherbandbreite begrenzt,
+    virtuelle Kerne (Hyperthreading/SMT) bringen in der Regel nichts. Standard: ``DEFAULT_PROCESSES`` (5), auf
+    kleineren Rechnern die Zahl der Kerne."""
+    logical, physical = os.cpu_count() or 1, physical_cores()
+    virtual = f" ({logical} mit virtuellen Kernen)" if logical > physical else ""
+    tip = (f"Dieser Rechner hat {physical} physische Kerne{virtual}. Mehr lassen sich nicht wählen: Virtuelle Kerne "
+           "beschleunigen die Rechnung in der Regel nicht. Begrenzt WSL die Prozessoren (.wslconfig „processors=“), "
+           "höchstens diese Zahl wählen.")
+    return physical, default_processes(), tip
 
 
 def available_memory_gb() -> float | None:

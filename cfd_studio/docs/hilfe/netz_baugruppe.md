@@ -43,7 +43,8 @@ Netz zu verfeinern, z. B. Kappe, dünne Hülsen oder Rippen:
    Eigenschaftenseite **Lokales Netz**.
 2. **Auswahl:** **Bauteile** anhaken oder in der Grafik doppelt anklicken,
    oder **Quader** wählen (Raumbereich in mm; **Hüllquader** setzt ihn um die
-   Bauteile). Zylinder und Kugel kann der Vernetzer der Baugruppe nicht.
+   Bauteile). Den Quader kannst du in der Grafik an seinen Griffen
+   [mit der Maus ziehen und verschieben](netz.md). Zylinder und Kugel kann der Vernetzer der Baugruppe nicht.
 3. **Zellenverfeinerung** mit Reglern von **Stufe 0 bis 9**. Jede Stufe
    halbiert die Zellgröße; sie steht unter dem Regler:
 
@@ -83,7 +84,7 @@ CAD-Kontaktfläche an, siehe [Rechensteuerung](rechensteuerung_baugruppe.md).
 
 Mit mehr als einem Prozess (Rechensteuerung → „Prozesse (Kerne)“) vernetzt CFD Studio ab etwa
 300 000 Zellen parallel. Das Netz ist dasselbe wie mit einem Prozess, bei großen Baugruppen aber gut doppelt so
-schnell. Mehr Prozesse, als der Rechner Kerne hat, lässt das Programm nicht zu.
+schnell. Mehr Prozesse, als der Rechner physische Kerne hat, lässt das Programm nicht zu.
 
 ## Abgetrennte Bauteile
 

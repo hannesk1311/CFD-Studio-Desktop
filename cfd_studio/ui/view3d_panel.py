@@ -179,9 +179,11 @@ class View3DPanel(QWidget):
 
         self.probe = ResultProbe(self)               # Sonde, Min/Max, Transparenz (Ergebnisse)
         layout.addWidget(self.probe.bar)
+        from cfd_studio.ui.box_tools import BoxTools
         from cfd_studio.ui.cut_tools import CutTools
 
         self.cuts = CutTools(self)                   # Schnittebene auf Fläche legen und ziehen
+        self.boxes = BoxTools(self)                  # Quader eines lokalen Netzes ziehen
         self.callouts: dict = {}                    # Fahnen: Flächennummer → (Text, Art, hervorgehoben)
         self.field_source: Callable[[], list] = self._available_fields      # Größen für die Farbskala
         self._adopted = False                       # Skala dieser Zeichnung stammt aus der Szene
@@ -441,6 +443,7 @@ class View3DPanel(QWidget):
             self.navigation = Navigation(self)
             self.navigation.attach()
             self.plotter.interactor.installEventFilter(self.cuts)     # zuletzt installiert = zuerst gefragt
+            self.plotter.interactor.installEventFilter(self.boxes)
             self._view_layout.insertWidget(self._view_layout.indexOf(self.image), self.plotter.interactor, 1)
             try:   # Doppelklick im Ergebnis: Werte am Punkt
                 self.plotter.track_click_position(callback=self._on_double_click, side="left", double=True)
@@ -549,7 +552,9 @@ class View3DPanel(QWidget):
             return False
 
         def one(d, rho):
-            return vis.load_solid_result(Path(d)) if rho is None else vis.load_case_result(Path(d), rho)
+            data = vis.load_solid_result(Path(d)) if rho is None else vis.load_case_result(Path(d), rho)
+            data.region = Path(d).name
+            return data
 
         try:
             extra = [one(d, rho) for d, rho in zip(case_dirs[1:], densities[1:])]
@@ -560,6 +565,7 @@ class View3DPanel(QWidget):
         ok = self.load(case_dirs[0], densities[0], keep_extra=True)
         self.extra_data = extra
         if ok:
+            self.data.region = Path(case_dirs[0]).name
             self.render()
         return ok
 
@@ -625,13 +631,20 @@ class View3DPanel(QWidget):
         if self.mode == MODE_CUSTOM and getattr(self, "_custom_scene", None) is not None:
             return self._custom_scene
         if self.mode == MODE_GEOMETRY and self.surface is not None:
+            from cfd_studio.ui.box_tools import BODY, EDGES
+
+            box = self.boxes.bounds()                 # dieser Bereich bekommt Namen und lässt sich ziehen
+            names = {i: (BODY, EDGES) for i, r in enumerate(self.refinements)
+                     if box is not None and r.kind == "box" and [*r.point1, *r.point2] == box}
+            pulling = box is not None and self.interactive      # Fahnen lägen über den Griffen
             return lambda p: vis.build_geometry_scene(
                 p, self.surface, self.highlight, refinements=self.refinements,
                 selected=self.selected_refinement, extra_surfaces=getattr(self, "extra_surfaces", ()),
-                section=self.section(), labels=getattr(self, "labels", None),
+                section=self.section(), labels={} if pulling else getattr(self, "labels", None),
                 show_edges=self.edges_btn.isChecked(),
-                callouts=self.callouts if self.callouts_btn.isChecked() else None,
-                overlays=getattr(self, "overlays", ()), ghost=getattr(self, "ghost", False))
+                callouts=self.callouts if self.callouts_btn.isChecked() and not pulling else None,
+                overlays=getattr(self, "overlays", ()), ghost=getattr(self, "ghost", False),
+                names=names)
         if self.mode == MODE_MESH and self.mesh_data is not None:
             pos = self.mesh_position.value() / 100.0
             orient = self.mesh_orientation.currentData()
@@ -680,7 +693,7 @@ class View3DPanel(QWidget):
             return
         from cfd_studio.postprocessing.features import bar_title
 
-        fields = {bar_title(k): k for k in vis.FIELDS} if vis is not None else {}
+        fields = {bar_title(k, r): k for r in self._scale_regions() for k in vis.FIELDS} if vis is not None else {}
         self._adopted = True
         for t in list(bars):
             try:
@@ -724,8 +737,16 @@ class View3DPanel(QWidget):
         for ov in self.colorbars[first:]:
             ov.hide()
 
-    def _bar_ranges(self) -> dict[str, tuple[float, float]]:
-        """An den Farbskalen gewählte Bereiche je Größe, auch von gerade nicht gezeigten Skalen."""
+    def _scale_regions(self) -> list[str]:
+        """Bereiche, die eine eigene Farbskala haben können; „“ ist die gemeinsame Skala."""
+        from cfd_studio.postprocessing.features import region_names
+
+        return [""] + (region_names([self.data] + list(self.extra_data), self.parameter_context())
+                       if self.data is not None else [])
+
+    def _bar_ranges(self) -> dict:
+        """An den Farbskalen gewählte Bereiche je Größe bzw. (Größe, Fluid), auch von gerade nicht gezeigten
+        Skalen."""
         from cfd_studio.postprocessing.features import bar_title
 
         chosen = {key: v.get("range_override") for (slot, key), v in self.__dict__.get("_bar_saved", {}).items()
@@ -733,7 +754,8 @@ class View3DPanel(QWidget):
         for (slot, i), key in self.__dict__.get("_bar_keys", {}).items():
             if slot == "scene" and key is not None:
                 chosen[key] = self.colorbars[i].range_override
-        ranges = {k: chosen.get(f"{self.mode}:{bar_title(k)}") for k in vis.FIELDS}
+        ranges = {(k, r) if r else k: chosen.get(f"{self.mode}:{bar_title(k, r)}")
+                  for r in self._scale_regions() for k in vis.FIELDS}
         return {k: r for k, r in ranges.items() if r}
 
     def _bar_changed(self, keys: str | list[str], slot: str = "scene") -> None:
@@ -767,6 +789,7 @@ class View3DPanel(QWidget):
             if ov.log_active():
                 (nlo, nhi), log = ov.shown_range(), True
         cmap = ov.cmap_override
+        own = None if ov.colors is None else [ov.colors[i].getRgb()[:3] for i in (0, len(ov.colors) // 2, -1)]
         for actor in plotter.renderer.actors.values():
             mapper = getattr(actor, "GetMapper", lambda: None)()
             lut = mapper.GetLookupTable() if mapper is not None and hasattr(mapper, "GetLookupTable") else None
@@ -775,6 +798,10 @@ class View3DPanel(QWidget):
             a, b = lut.GetTableRange()
             if abs(a - lo) > 1e-9 * max(1.0, abs(lo)) or abs(b - hi) > 1e-9 * max(1.0, abs(hi)):
                 continue
+            if own is not None:                 # gleicher Bereich, aber die Skala eines anderen Fluids
+                cols = self._bar_colors(lut, a, b)
+                if own != [cols[i].getRgb()[:3] for i in (0, len(cols) // 2, -1)]:
+                    continue
             if cmap is not None:
                 new = pv.LookupTable(cmap=ov.cmap_override)
                 new.scalar_range = (nlo, nhi)
@@ -807,6 +834,8 @@ class View3DPanel(QWidget):
                 if self.mode == MODE_RESULT:
                     self.probe.decorate(p)
                     self.cuts.draw(p)
+                if self.interactive:                  # im Bildmodus gibt es nichts zu ziehen
+                    self.boxes.draw(p)
                 if self.domain_box is not None and self.mode in (MODE_GEOMETRY, MODE_MESH):
                     vis.add_domain_box(p, self.domain_box)
                 if self.base_grid is not None and self.mode in (MODE_GEOMETRY, MODE_MESH):

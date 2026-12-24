@@ -63,7 +63,7 @@ def run_study(study: ChtStudy, base: ChtSetup, geo, geo_dir: Path, mesh_dir: Pat
               on_line=None, n_processes: int = 1, reuse_dir: Path | None = None) -> dict:
     """Alle Werte nacheinander rechnen; liefert {Wert: Zusammenfassung}. Jeder Wert ist ein
     normaler Lauf des Projekts; die Studie selbst steht im Ordner ``laeufe/studie-…``."""
-    from cfd_studio.core.cht_workflow import run_cht
+    from cfd_studio.core.cht_workflow import openfoam_start_values, run_cht, run_cht_openfoam
 
     say = on_line or (lambda s: None)
     study.name = study.name or time.strftime("studie-%Y%m%d-%H%M%S")
@@ -75,9 +75,15 @@ def run_study(study: ChtStudy, base: ChtSetup, geo, geo_dir: Path, mesh_dir: Pat
         run_dir = project.new_run_dir()
         time.sleep(1.05)                       # eindeutige Laufnamen (Sekundenstempel)
         # Startwerte: vorheriger Studienpunkt (bzw. der übergebene Lauf), wenn eingeschaltet
-        s = run_cht(geo, geo_dir, study.setup_for(base, v), mesh_dir, run_dir, runner, on_line,
-                    n_processes=n_processes, reuse_dir=reuse,
-                    map_from=reuse if getattr(base, "map_previous", False) and reuse is not None else None)
+        setup = study.setup_for(base, v)
+        init = reuse if getattr(base, "map_previous", False) and reuse is not None else None
+        if setup.solver == "openfoam":
+            start = openfoam_start_values(geo, geo_dir, setup, mesh_dir, run_dir, runner, on_line, n_processes, init)
+            s = run_cht_openfoam(geo, setup, mesh_dir, run_dir, runner, on_line, n_processes=n_processes,
+                                 init_from=start)
+        else:
+            s = run_cht(geo, geo_dir, setup, mesh_dir, run_dir, runner, on_line, n_processes=n_processes,
+                        reuse_dir=reuse, map_from=init)
         reuse = run_dir
         study.runs.append(run_dir.name)
         study.save(folder / STUDY_FILE)

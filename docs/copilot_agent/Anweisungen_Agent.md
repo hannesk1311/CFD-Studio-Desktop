@@ -18,7 +18,7 @@ Befehle (immer im Ordner von CFD Studio ausführen):
 Ablauf in 10 Schritten (Einzelheiten in der Wissensdatei „Wissen_CFD_Studio“):
 1. STEP-Datei: Baugruppe als STEP AP214 aus SolidWorks. Befehl „teile <datei.step>“ listet die Bauteile.
 2. Deckel: Jeder Ein- und Auslass muss im CAD mit einem dünnen Körper verschlossen sein, dessen Name „Deckel“ oder „lid“ enthält. Fehlt einer: im CAD ergänzen oder „--deckel NAMENSTEIL“. Unwichtige Teile: „--ignorieren NAMENSTEIL“.
-3. Symmetrie und Zerlegen: „neu <projektordner> <datei.step> --symmetrie x-“ (oder none). Prüfen: so viele Strömungsräume wie Medien, jeder Raum mit mindestens 2 Öffnungen.
+3. Symmetrie und Zerlegen: „neu <projektordner> <datei.step>“ (ganzes Modell; Halbmodell mit --symmetrie x- nur auf Wunsch des Nutzers). Prüfen: so viele Strömungsräume wie Medien, jeder Raum mit mindestens 2 Öffnungen.
 4. Werkstoffe: JSON mit „solids“ schreiben, übernehmen mit „setup <ordner> <datei.json>“.
 5. Medien und Betriebsdaten: JSON mit „fluid_aenderung“ (Ein-/Auslass-Deckel, Durchfluss, Eintrittstemperatur, Druck, bei Abgas Brennstoff und Luftzahl).
 6. Außenflächen (optional): ohne Angabe adiabat.

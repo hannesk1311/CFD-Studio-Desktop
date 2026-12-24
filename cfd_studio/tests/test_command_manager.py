@@ -1,4 +1,4 @@
-"""Befehlsleiste „Flow Simulation“: beide Betriebsarten, Reihenfolge wie in Flow, nichts dauerhaft grau."""
+"""Befehlsleiste: beide Betriebsarten, Reihenfolge wie in Flow, nichts dauerhaft grau."""
 
 from __future__ import annotations
 
@@ -42,9 +42,8 @@ FLOW_ORDER = ["assistant", "new", "clone", "general", "components", "domain", "p
               "database", "tools"]
 
 
-def test_one_tab_and_shared_actions(window):  # noqa: F811
+def test_shared_actions(window):  # noqa: F811
     c = window.commands
-    assert [c.tab_bar.tabText(i) for i in range(c.tab_bar.count())] == ["Flow Simulation"]
     assert c.button("run").command is window.act_run and window.act_run.shortcut().toString() == "F5"
     assert window.act_run in window.m_run.actions()
 

@@ -12,8 +12,9 @@ from cfd_studio.solver.case_generator import Dialect
 from cfd_studio.solver.zones import porous_coefficients
 from cfd_studio.tests.test_cht_openings import boundary, fluid
 
-# Fingerabdrücke der Falldateien und der Projektdatei vor Einführung der Anfangswerte (Stand b68737b)
-CASE_HASH = "27396c74b8131d6ca19845d032aab0bf348435b90668f9a7530986cdaa267b47"
+# Fingerabdrücke der Falldateien und der Projektdatei vor Einführung der Anfangswerte (Stand b68737b);
+# CASE_HASH danach nur einmal geändert: Gasdichte gedämpft (fluid2/fvSolution „rho 1“ → „rho 0.05“)
+CASE_HASH = "db716c388f494a7162e39757d57adc0d831aba0287f921a520ac13b8ccf2f1be"
 DICT_HASH = "bef1a2c1d708e557f1a87689146c46b00c87d4f7f56efd7a6a6dd2ec45002412"
 
 

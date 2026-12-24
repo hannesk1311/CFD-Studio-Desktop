@@ -1,4 +1,4 @@
-"""Befehlsleiste wie in SolidWorks Flow: Überlauf, Auswahlmenüs, „Extras ▸ Flow Simulation“, Schnellzugriff."""
+"""Befehlsleiste wie in SolidWorks Flow: Überlauf, Auswahlmenüs, „Extras ▸ Alle Befehle“, Schnellzugriff."""
 
 from __future__ import annotations
 
@@ -130,10 +130,10 @@ def test_single_fluid_has_no_assembly_entries(window):  # noqa: F811
     assert not window.flow_commands.components.isVisible()
 
 
-def test_extras_flow_simulation(assembly):  # noqa: F811
+def test_extras_all_commands(assembly):  # noqa: F811
     w = assembly
     extras = next(a.menu() for a in w.menuBar().actions() if a.text().replace("&", "") == "Extras")
-    flow = entries(extras)["Flow Simulation"].menu()
+    flow = entries(extras)["Alle Befehle"].menu()
     assert list(entries(opened(flow))) == [
         "Projekt", "Einfügen", "Allgemeine Einstellungen …", "Einheiten …", "Berechnungsraum …", "Globales Netz …",
         "Komponentensteuerung …", "Berechnungsoptionen …", "Berechnung", "Ergebnisse", "Werkzeuge"]

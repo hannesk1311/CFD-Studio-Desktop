@@ -188,7 +188,8 @@ def test_children_end_when_program_dies(tmp_path):
     inner = ("import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
              "print(p.pid,flush=True); time.sleep(60)")
     host = ("import os,subprocess,sys; from cfd_studio.solver import openfoam_manager as om;"
-            f"p=subprocess.Popen([sys.executable,'-c',{inner!r}],stdout=subprocess.PIPE,text=True);"
+            f"p=subprocess.Popen([sys.executable,'-c',{inner!r}],stdout=subprocess.PIPE,text=True,"
+            "creationflags=om.WindowsBackend.start_flags);"
             "om.WindowsBackend('C:/x/OpenFOAM-v2606').started(p); assert p.cfd_job;"
             "print(p.pid,p.stdout.readline().strip(),flush=True); os._exit(1)")
     code = f"import sys; sys.path[:0]={[str(Path(om.__file__).parents[2])]!r}; " + host

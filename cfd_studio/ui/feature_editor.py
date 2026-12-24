@@ -166,6 +166,8 @@ class FeatureEditor(QWidget):
         self.export_btn.clicked.connect(lambda: self.export_requested.emit())
         self.play_btn.toggled.connect(self._on_play)
         self.anim_btn.clicked.connect(lambda: self.animation_requested.emit())
+        self.region.currentIndexChanged.connect(self._commit)
+        self.own_scales.toggled.connect(self._commit)
         self.fixed.toggled.connect(self._on_fixed)
         self.clim_min.valueChanged.connect(self._commit)
         self.clim_max.valueChanged.connect(self._commit)
@@ -271,6 +273,12 @@ class FeatureEditor(QWidget):
         self.max_length = self._number(1, " mm", 0.0, 1e7, "automatisch")
         self.max_time = self._number(3, " s", 0.0, 1e7, "keine Grenze")
         self.max_time.setToolTip("Jede Stromlinie endet nach dieser Laufzeit ab ihrem Start; 0 = keine Grenze")
+        self.region = QComboBox()
+        self.region.setToolTip("Nur diesen Bereich schneiden. Mit mehreren Schnitten bekommt jedes Fluid seine "
+                               "eigene Ebene, Größe und Farbskala.")
+        self.own_scales = QCheckBox("Eigene Farbskala je Fluid")
+        self.own_scales.setToolTip("Jedes Fluid bekommt eine eigene Farbskala; Festkörper teilen sich die Skala mit "
+                                   "dem Fluid, dessen Werte am weitesten auseinanderliegen")
         self.fixed = QCheckBox("Feste Farbskala")
         self.clim_min = QDoubleSpinBox()
         self.clim_max = QDoubleSpinBox()
@@ -362,7 +370,8 @@ class FeatureEditor(QWidget):
 
     def _row_list(self) -> list[tuple]:
         """(Name, Beschriftung oder None für die ganze Breite, Feld) für :class:`GroupedRows`."""
-        rows = [("select_row", None, self.select_row), ("orientation", "Ebene", self.orientation),
+        rows = [("select_row", None, self.select_row), ("region", "Bereich", self.region),
+                ("orientation", "Ebene", self.orientation),
                 ("pos_row", "Lage", self._pos_row), ("place", "Koordinate", self.place),
                 ("face_btn", "Fläche", self.face_btn), ("offset", "Versatz", self.offset),
                 ("offset_slider", "", self.offset_slider), ("areas", None, self.areas), ("all_faces", None, self.all_faces),
@@ -376,7 +385,7 @@ class FeatureEditor(QWidget):
                 ("width", "Breite", self.path_width), ("arrows", "", self.arrows), ("path_color", "Farbe", self.path_color),
                 ("max_length", "Höchstlänge", self.max_length), ("max_time", "Höchstzeit", self.max_time),
                 ("field", "Größe", self.field), ("levels_row", "Farbstufen", self.levels_row),
-                ("fixed", "", self.fixed), ("clim_row", "Min … Max", self._clim_row),
+                ("own_scales", "", self.own_scales), ("fixed", "", self.fixed), ("clim_row", "Min … Max", self._clim_row),
                 ("profile", "", self.profile), ("profile_height", "Höhe", self.profile_height),
                 ("iso_count", "Anzahl", self.iso_count), ("vector_spacing", "Abstand", self.vector_spacing),
                 ("vector_min", "Länge ab", self.vector_min), ("vector_max", "Länge bis", self.vector_max),
@@ -538,6 +547,9 @@ class FeatureEditor(QWidget):
             self.grid.setChecked(bool(p["grid"]))
         self.opacity.setValue(int(round(100 * float(p.get("opacity", 1.0)))))
         self.count.setValue(int(p.get("count", 60)))
+        if kind == "cut":
+            self._fill_regions(p.get("region") or "")
+        self.own_scales.setChecked(bool(p.get("own_scales")))
         clim = p.get("clim")
         self.fixed.setChecked(bool(clim))
         rng = self._ranges.get(p.get("field"), (0.0, 1.0))
@@ -553,11 +565,24 @@ class FeatureEditor(QWidget):
         self.hint.setText(HINTS[kind])
         self._loading = False
 
+    def _fill_regions(self, chosen: str) -> None:
+        ctx = self.parameter.context()
+        names = [r.name for r in ctx.regions] if ctx is not None else []
+        if chosen and chosen not in names:                 # Lauf nicht geladen oder Bereich umbenannt
+            names.append(chosen)
+        self.region.clear()
+        self.region.addItem("Alle Bereiche", "")
+        for name in names:
+            self.region.addItem(name, name)
+        self.region.setCurrentIndex(max(0, self.region.findData(chosen)))
+
     def _show_rows(self) -> None:
         """Die Zeilen der Art zeigen, außer den gerade nicht sinnvollen."""
         p, kind = self.feature.params, self.feature.kind
         hidden = set()
         source = p.get("source") or "faces"
+        if self.region.count() < 3:                        # nur ein Bereich: nichts zu wählen
+            hidden.add("region")
         if kind == "surface" and p["areas"] is None:
             hidden.add("areas")
         if kind == "trajectories":
@@ -599,6 +624,7 @@ class FeatureEditor(QWidget):
         old_field = p.get("field")
         p["field"] = self.field.currentData() or old_field
         if f.kind == "cut":
+            p["region"] = self.region.currentData() or ""
             p["orientation"] = self.orientation.currentData()
             if p["orientation"] != "face":
                 self._last_plane = p["orientation"]
@@ -647,6 +673,7 @@ class FeatureEditor(QWidget):
                 self.fixed.blockSignals(False)
             p["clim"] = [self.clim_min.value(), self.clim_max.value()] if self.fixed.isChecked() else None
             p["levels"] = self.levels.value()
+            p["own_scales"] = self.own_scales.isChecked()
             if p["field"] != old_field:          # Skalenfelder mit dem Bereich der neuen Größe füllen
                 self.set_feature(f)
         if f.kind == "trajectories":

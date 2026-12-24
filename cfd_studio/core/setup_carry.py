@@ -7,6 +7,8 @@ werden die alten Nummern den neuen zugeordnet; was es nicht mehr gibt, entfällt
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from cfd_studio.solver.cht_case import ChtSetup
@@ -70,6 +72,44 @@ def face_map(old_geo, new_geo) -> dict[str, str]:
         if best:
             out[a["id"]] = best[1]
     return out
+
+
+def _cut_openings(old_geo, new_geo) -> set[str]:
+    """Öffnungen, die die Symmetrieebene des Halbmodells geschnitten hat: Im ganzen Modell liegt ihre Mitte auf der
+    Ebene. Das gilt auch, wenn die Öffnung im neuen Modell eine andere Größe hat."""
+    axis = "xyz".index(old_geo.symmetry[0])
+    old = {o.name: o for f in old_geo.fluids for o in f.openings}
+    cut = set()
+    for o in (o for f in new_geo.fluids for o in f.openings):
+        size = math.sqrt(4 * o.area / math.pi)
+        was = old.get(o.name)
+        if was is not None and abs(o.centroid[axis]) <= 0.05 * size and (
+                abs(was.centroid[axis]) <= 2 * math.sqrt(was.area / math.pi)):
+            cut.add(o.name)
+    return cut
+
+
+def whole_flows(setup: ChtSetup, old_geo, new_geo) -> tuple[list[str], list[str]]:
+    """Vom Halbmodell zum ganzen Modell: Massen- und Volumenströme (auch Lüfterkennlinien) an Öffnungen auf der
+    Symmetrieebene verdoppeln. Liefert (verdoppelte, unverändert gelassene Öffnungen mit Durchsatz)."""
+    cut = _cut_openings(old_geo, new_geo)
+    doubled, kept = [], []
+    for f in setup.fluids:
+        if f.openings is not None:
+            for o in f.openings:
+                if o.kind not in ("mass_flow", "volume_flow", "fan"):
+                    continue
+                (doubled if o.name in cut else kept).append(o.name)
+                if o.name in cut and o.kind == "fan":
+                    o.curve = [[2.0 * q, dp] for q, dp in o.curve or []]
+                elif o.name in cut:
+                    o.value *= 2.0
+            f.sync_main()
+        elif f.inlet and f.flow_kind in ("mass_flow", "volume_flow"):
+            (doubled if f.inlet in cut else kept).append(f.inlet)
+            if f.inlet in cut:
+                f.flow_value *= 2.0
+    return doubled, kept
 
 
 def carry_setup(old: ChtSetup, old_geo, new_geo, base: ChtSetup) -> tuple[ChtSetup, list[str]]:

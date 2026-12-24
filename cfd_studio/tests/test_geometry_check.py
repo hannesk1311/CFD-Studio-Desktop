@@ -241,3 +241,141 @@ def test_geometry_check_and_system_check_are_two_commands(app, tmp_path):
         w.close()
         w.deleteLater()
         app.processEvents()
+
+
+def test_other_model_is_computed_as_a_whole(app, panel, tmp_path):
+    """Ein Halbmodell gilt nur für das Modell, für das es eingestellt wurde. Durchsätze wachsen mit."""
+    p = panel
+    p.project = cp.create(tmp_path, "Rohr")
+    p.open_project(p.project.path)
+    assert p.symmetry.currentData() == "none"
+    p.symmetry.setCurrentIndex(p.symmetry.findData("x-"))                 # ausdrücklich eingestellt: bleibt
+    p.import_assembly(write_cht_test_assembly(tmp_path / "rohr.step"))
+    until(app, lambda: not p._busy())
+    assert p.geo.symmetry is not None
+    setup = p.current_setup()
+    gas = next(f for f in setup.fluids if any("ABGAS" in o.name for x in p.geo.fluids if x.key == f.key for o in x.openings))
+    gas.openings = None
+    gas.inlet, gas.outlet, gas.flow_kind, gas.flow_value = "DECKEL_ABGAS_EIN", "DECKEL_ABGAS_AUS", "mass_flow", 0.002
+    p._fill_tables(setup)
+    p.import_assembly(write_cht_test_assembly(tmp_path / "rohr_neu.step"))
+    until(app, lambda: not p._busy())
+    assert p.geo.symmetry is None and p.symmetry.currentData() == p.project.symmetry == "none"
+    f = next(x for x in p.current_setup().fluids if x.key == gas.key)
+    flow = [o.value for o in f.openings if o.kind == "mass_flow"] if f.openings is not None else [f.flow_value]
+    assert flow == pytest.approx([0.004]) and "verdoppelt" in p.log.toPlainText()
+
+
+def test_excluded_parts_come_back_in_the_same_window(app, panel, tmp_path, monkeypatch):
+    """Ausgeschlossene Teile stehen im Fenster angehakt oben; Haken weg holt sie zurück, auch wenn das Modell ohne
+    sie nicht mehr zu zerlegen ist."""
+    from PySide6 import QtCore
+
+    from cfd_studio.ui.exclude_dialog import ExcludePartsDialog
+
+    p = panel
+    p.project = cp.create(tmp_path, "Rohr")
+    p.open_project(p.project.path)
+    p.import_assembly(write_cht_test_assembly(tmp_path / "rohr.step"))
+    until(app, lambda: not p._busy() and p.preview is not None)
+    check = {"on": True}
+    shown = []
+
+    def execute(dlg):
+        row = next(r for r, g in enumerate(dlg.groups) if g["name"] == "Mantel")
+        shown.append((row, dlg.table.item(row, 0).checkState() == QtCore.Qt.Checked, dlg.table.item(row, 3).text()))
+        dlg.table.item(row, 0).setCheckState(QtCore.Qt.Checked if check["on"] else QtCore.Qt.Unchecked)
+        return True
+
+    monkeypatch.setattr(ExcludePartsDialog, "exec", execute)
+    assert p.exclude_from_simulation(reanalyze=True)
+    until(app, lambda: not p._busy())
+    assert p.project.ignore == ["Mantel"]
+    assert p.geo is None or "Mantel" not in [b.name for b in p.geo.bodies]
+    p.preview = None if p.geo is not None else p.preview            # wie nach dem Öffnen eines Projekts
+    check["on"] = False
+    assert p.exclude_from_simulation(reanalyze=True)
+    until(app, lambda: not p._busy())
+    assert shown[1] == (0, True, "ausgeschlossen")
+    assert p.project.ignore == [] and "Mantel" in [b.name for b in p.geo.bodies]
+    assert "zurückgeholt: Mantel" in p.log.toPlainText()
+    assert any(p.geo.body(b).name == "Mantel" for s in p.current_setup().solids for b in s.bodies)   # hat Werkstoff
+
+
+def test_whole_flows_recognises_cut_openings():
+    """Halbmodell → ganzes Modell: verdoppelt wird, was auf der Symmetrieebene liegt, auch bei anderem Durchmesser."""
+    import math
+    from types import SimpleNamespace as NS
+
+    from cfd_studio.core.setup_carry import whole_flows
+
+    def geo(symmetry, *openings):
+        return NS(symmetry=symmetry, fluids=[NS(openings=[NS(name=n, area=a, centroid=c) for n, a, c in openings])])
+
+    def flow(name, kind="mass_flow", value=0.5, curve=None):
+        return NS(name=name, kind=kind, value=value, curve=curve)
+
+    r, r2 = 0.05, 0.055
+    half = geo(("x", -1), ("EIN", math.pi * r * r / 2, (-4 * r / 3 / math.pi, 0, 0)), ("SEITE", 1e-4, (-0.3, 0, 0)),
+               ("GEBLAESE", math.pi * r * r / 2, (-4 * r / 3 / math.pi, 0, 1)))
+    whole = geo(None, ("EIN", math.pi * r2 * r2, (0, 0, 0)), ("SEITE", 2e-4, (-0.3, 0, 0)),
+                ("GEBLAESE", math.pi * r * r, (1e-6, 0, 1)))
+    ops = [flow("EIN"), flow("SEITE"), flow("GEBLAESE", "fan", 101300.0, [[0.1, 200.0], [0.2, 50.0]]),
+           flow("AUS", "pressure", 101300.0)]
+    setup = NS(fluids=[NS(openings=ops, sync_main=lambda: None),
+                       NS(openings=None, inlet="EIN", flow_kind="volume_flow", flow_value=1.0)])
+    assert whole_flows(setup, half, whole) == (["EIN", "GEBLAESE", "EIN"], ["SEITE"])
+    assert [o.value for o in ops] == [1.0, 0.5, 101300.0, 101300.0]
+    assert ops[2].curve == [[0.2, 200.0], [0.4, 50.0]] and setup.fluids[1].flow_value == 2.0
+
+
+def test_restore_window_opens_without_analysis(app, panel, tmp_path, monkeypatch):
+    """Zerlegung gescheitert, nur die Vorschau ist da: Das Fenster zum Ausschließen geht trotzdem auf."""
+    from cfd_studio.ui.exclude_dialog import ExcludePartsDialog
+
+    p = panel
+    p.project = cp.create(tmp_path, "Behaelter")
+    p.open_project(p.project.path)
+    p.import_assembly(write(tmp_path / "behaelter.step", lambda occ: tank(occ, leak_radius=2.0)))
+    until(app, lambda: not p._busy() and p.preview is not None)
+    assert p.geo is None
+    seen = []
+    monkeypatch.setattr(ExcludePartsDialog, "exec", lambda d: seen.append([g["name"] for g in d.groups]) or False)
+    assert p.exclude_from_simulation() is False and seen and seen[0]
+
+
+def test_opening_another_project_forgets_the_half_model(panel, tmp_path):
+    p = panel
+    p._whole_again = True
+    p.project = cp.create(tmp_path, "Anderes")
+    p.open_project(p.project.path)
+    assert p._whole_again is False
+
+
+def test_region_names_of_the_mesh_survive(panel, tmp_path):
+    """Netz mit anderen Namen der Festkörperbereiche (Kommandozeile, KI-Assistent): gilt nicht als veraltet."""
+    p = panel
+    p.project = cp.create(tmp_path, "Namen")
+    p.geo = _geo()
+    setup = default_setup(p.geo)
+    p._fill_tables(setup)                                     # noch kein Netz: übliche Namen
+    assert {s.name for s in p.current_setup().solids} == {"fest_aluminium", "fest_steel"}
+    for s, name in zip(setup.solids, ("alu", "stahl")):
+        s.name = name
+        (p.project.mesh_dir() / "constant" / name).mkdir(parents=True)
+    p._fill_tables(setup)
+    now = p.current_setup()
+    assert {s.name for s in now.solids} == {"alu", "stahl"} and p._mesh_signature(now) == p._mesh_signature(setup)
+
+
+def test_preview_and_analysis_do_not_share_a_file(tmp_path):
+    """Zerlegen, während eine andere Zerlegung im selben Ordner ihre Zwischendatei offen hat."""
+    from cfd_studio.geometry.cht_geometry import analyze_assembly
+
+    step = write_cht_test_assembly(tmp_path / "b.step")
+    work = tmp_path / "geometrie"
+    work.mkdir()
+    with open(work / "zerlegt.brep", "w") as other:
+        other.write("andere Zerlegung")
+        assert analyze_assembly(step, work).fluids
+    assert [f.name for f in work.glob("*.brep")] == ["zerlegt.brep"]

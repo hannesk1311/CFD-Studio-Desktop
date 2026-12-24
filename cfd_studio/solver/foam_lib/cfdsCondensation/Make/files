@@ -1,0 +1,6 @@
+cfdsCondensationFields.C
+cfdsCondensationHeat.C
+cfdsWallCondensation.C
+cfdsOutletBackflow.C
+
+LIB = $(CFDS_LIBDIR)/libcfdsCondensation

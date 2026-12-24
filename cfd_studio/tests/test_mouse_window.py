@@ -314,3 +314,33 @@ def test_left_click_never_rotates_after_style_was_replaced(view, reset):
     assert np.allclose(before, cam(view).GetPosition())
     drag(view, Qt.MiddleButton, (300, 250), (420, 300))
     assert not np.allclose(before, cam(view).GetPosition())
+
+
+def test_pull_box_of_local_mesh(view):
+    """Quader eines lokalen Netzes: Pfeil an der Fläche ziehen; daneben dreht und zoomt die Maus wie immer."""
+    from cfd_studio.meshing.mesh_settings import LocalRefinement
+
+    state = {"box": [0.2, 0.1, 0.05, 0.6, 0.3, 0.15], "live": []}
+    view.boxes.connect_page(lambda: state["box"], state["live"].append, lambda box: state.update(box=box))
+    surface = pv.Box((0, 1, 0, 0.4, 0, 0.2)).triangulate()
+    for name in ("face", "role"):
+        surface.cell_data[name] = np.zeros(surface.n_cells, int)
+    b = state["box"]
+    view.show_geometry(surface, refinements=(LocalRefinement("box", 2, point1=tuple(b[:3]), point2=tuple(b[3:])),))
+    QApplication.processEvents()
+    w, k = view.plotter.interactor, view.plotter.interactor.devicePixelRatioF()
+
+    def pixel(point):
+        x, y = at(view, point)
+        return round(x / k), round(w.height() - y / k)
+
+    grip = next(g for g in view.boxes.grips if (g.kind, g.axis, g.side) == ("face", 0, 1))
+    held = grip.at + 0.6 * grip.length * grip.direction
+    drag(view, Qt.LeftButton, pixel(held), pixel(held + (0.2, 0, 0)))
+    assert state["box"][3] == pytest.approx(0.8, abs=0.01) and state["box"][:3] == b[:3] and state["live"]
+    before = np.hstack(ms.camera_state(cam(view)))
+    drag(view, Qt.MiddleButton, (40, 60), (120, 100))
+    assert not np.allclose(np.hstack(ms.camera_state(cam(view))), before)
+    s = cam(view).GetParallelScale()
+    wheel(view, (450, 300), -120)
+    assert cam(view).GetParallelScale() < s

@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 from cfd_studio.core import units
 from cfd_studio.core.fan_curves import FAN_PRESETS
 from cfd_studio.solver.cht_case import (
-    FLOW_KINDS, OPENING_KINDS, PRESSURE_KINDS, TURBULENCE_INTENSITY, ChtOpening, setup_problems,
+    FLOW_KINDS, OPENING_KINDS, PRESSURE_KINDS, TURBULENCE_INTENSITY, ChtOpening, gas_properties, setup_problems,
+    speed_of_sound,
 )
 from cfd_studio.solver.goals import OPENING_QUANTITIES, QUANTITIES, ChtGoal
 from cfd_studio.ui.property_manager import CollapsibleGroup
@@ -57,6 +58,48 @@ def unit_of(kind: str) -> tuple[str, float]:
     if kind == "mach":
         return "", 1.0
     return "bar", 1e-5
+
+
+@dataclass(frozen=True)
+class FlowBasis:
+    """Womit sich die Vorgabe einer Strömungsöffnung umrechnen lässt; Dichte und Schallgeschwindigkeit wie im
+    Löser. ``area`` 0: noch keine Öffnung gewählt."""
+
+    fluid: object
+    area: float = 0.0
+
+    def _gas(self) -> tuple[float, float]:
+        """(Molmasse, c_p) des Gases, bei Abgas aus Brennstoff und Luftzahl."""
+        f = self.fluid
+        t_mean = f.t_mean if f.t_mean is not None else f.t_inlet
+        if f.fuel and f.fuel != "custom":
+            from cfd_studio.physics.combustion import flue_cp, flue_gas
+
+            g = flue_gas(f.fuel, f.air_ratio, f.p_outlet)
+            return g.molar_mass, flue_cp(t_mean, g)
+        return f.molar_mass, f.cp if f.medium else gas_properties(t_mean)[0]
+
+    def density(self, t: float) -> float:
+        f = self.fluid
+        if f.kind == "gas":
+            return f.p_outlet / (8314.46 / self._gas()[0] * (t + 273.15))
+        if f.table:
+            from cfd_studio.physics import fluid_table
+
+            return fluid_table.properties(f.table, f.t_mean if f.t_mean is not None else f.t_inlet)[0]
+        return f.density
+
+    def convert(self, value: float, old: str, new: str, t: float) -> float | None:
+        """Gleicher Durchfluss in einer anderen Größe (SI); ``None``: nicht umrechenbar."""
+        if old == new:
+            return value
+        if self.area <= 0 and {old, new} != {"mass_flow", "volume_flow"}:
+            return None
+        if "mach" in (old, new) and self.fluid.kind != "gas":
+            return None
+        per_volume = {"mass_flow": self.density, "volume_flow": lambda _t: 1.0, "velocity": lambda _t: 1 / self.area,
+                      "mach": lambda _t: 1 / self.area / speed_of_sound(*self._gas(), _t)}     # Größe je m³/s
+        return value / per_volume[old](t) * per_volume[new](t)
 
 
 def value_text(c: ChtOpening) -> str:
@@ -213,6 +256,7 @@ class BoundaryPage(QWidget):
         self._kind_of = {FLOW: ("mass_flow", "in"), PRESSURE: ("pressure", "in")}
         self._liquid = False
         self._diameter = 0.0
+        self._flow: FlowBasis | None = None     # zum Umrechnen beim Wechsel der Größe
         self._partner: float | None = None      # Temperatur des Einlasses, dem ein Druckauslass folgt
         lay = QVBoxLayout(self)
         lay.addWidget(help_heading("Randbedingung", on_help))
@@ -267,7 +311,15 @@ class BoundaryPage(QWidget):
         f.setContentsMargins(0, 0, 0, 0)
         self.value = _spin(1e-9, 1e12, 6)
         self.value_label = QLabel("Wert")
-        f.addRow(self.value_label, self.value)
+        self.quantity = QComboBox()              # Strömungsöffnung: Größe hier umschalten, sonst steht der Name da
+        self.quantity.setToolTip("Größe der Vorgabe. Beim Umschalten bleibt der Durchfluss gleich, der Wert wird "
+                                 "umgerechnet.")
+        head = QWidget()
+        h = QHBoxLayout(head)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(self.value_label)
+        h.addWidget(self.quantity)
+        f.addRow(head, self.value)
         self.flow_group.content.addWidget(self.value_row)
 
         self.profile_group = QWidget()
@@ -348,6 +400,7 @@ class BoundaryPage(QWidget):
             button.clicked.connect(lambda _=False: self._on_type())
         self.types.currentRowChanged.connect(self._on_quantity)
         self.value.valueChanged.connect(self._on_value)
+        self.quantity.currentIndexChanged.connect(self._on_quantity_box)
         self.preset.currentIndexChanged.connect(self._on_preset)
         self.curve.textChanged.connect(self._emit)
         for w in (self.temperature, self.intensity, self.length, self.swirl, self.zeta):
@@ -357,14 +410,15 @@ class BoundaryPage(QWidget):
 
     # ---------------------------------------------------------- füllen
     def load(self, cond: ChtOpening | None, *, items, current, ptype: str, liquid: bool, diameter: float,
-             defaults: dict[str, float], temperature: float, partner: float | None) -> None:
+             defaults: dict[str, float], temperature: float, partner: float | None,
+             flow: FlowBasis | None = None) -> None:
         """Felder aus ``cond`` füllen; ohne Bedingung Vorgaben der Art ``ptype``."""
         self._loading = True
         try:
             if cond is not None:
                 ptype = FLOW if cond.is_flow else PRESSURE
             self._base = cond
-            self._liquid, self._diameter, self._partner = liquid, diameter, partner
+            self._liquid, self._diameter, self._partner, self._flow = liquid, diameter, partner, flow
             self._values = dict(defaults)
             self._kind_of = {FLOW: ("mass_flow", "in"), PRESSURE: ("pressure", "in")}
             if cond is not None:
@@ -403,8 +457,9 @@ class BoundaryPage(QWidget):
         finally:
             self._loading = loading
 
-    def set_context(self, *, liquid: bool, diameter: float, partner: float | None) -> None:
-        self._liquid, self._diameter, self._partner = liquid, diameter, partner
+    def set_context(self, *, liquid: bool, diameter: float, partner: float | None,
+                    flow: FlowBasis | None = None) -> None:
+        self._liquid, self._diameter, self._partner, self._flow = liquid, diameter, partner, flow
         self._update_state()
 
     def set_messages(self, problems: list[str]) -> None:
@@ -530,7 +585,19 @@ class BoundaryPage(QWidget):
         kind = self.kind()
         if kind not in OPENING_KINDS:
             return
-        self.value_label.setText("Druck P" if kind in PRESSURE_KINDS else OPENING_KINDS[kind])
+        flow = kind in FLOW_KINDS
+        self.value_label.setText("" if flow else "Druck P")
+        self.value_label.setVisible(not flow)
+        self.quantity.setVisible(flow)
+        if flow:                                     # gleiche Größen wie in der Typliste
+            self.quantity.blockSignals(True)
+            self.quantity.clear()
+            shown = {self.types.item(i).data(Qt.UserRole)[0] for i in range(self.types.count())}
+            for key, label in FLOW_KINDS.items():
+                if key in shown:
+                    self.quantity.addItem(label, key)
+            self.quantity.setCurrentIndex(self.quantity.findData(kind))
+            self.quantity.blockSignals(False)
         unit, factor = unit_of(kind)
         self.value.blockSignals(True)
         self.value.setRange(*((0.1, 100.0) if kind in PRESSURE_KINDS else (1e-9, 1e9)))     # wie die Fluidtabelle
@@ -606,9 +673,29 @@ class BoundaryPage(QWidget):
         if self.ptype() == WALL:
             self.wall_type_chosen.emit(self.kind())
             return
-        self._kind_of[self.ptype()] = (self.kind(), self.direction())
+        old, new = self._kind_of[self.ptype()][0], self.kind()
+        if old != new and old in FLOW_KINDS and new in FLOW_KINDS:
+            self._convert(old, new)
+        self._kind_of[self.ptype()] = (new, self.direction())
         self._show_value()
         self._emit()
+
+    def _on_quantity_box(self, *_a) -> None:
+        """Größe in den Strömungsparametern umgeschaltet: wie in der Typliste, Ein- oder Auslass bleibt."""
+        if not self._loading and self.quantity.currentData() is not None:
+            self.set_kind(self.quantity.currentData(), self.direction())
+
+    def _convert(self, old: str, new: str) -> None:
+        """Den gezeigten Durchfluss in die neue Größe umrechnen; ohne Öffnung bleibt der Vorschlagswert."""
+        if self._flow is None:
+            return
+        t = self.temperature.value() if self.direction() == "in" else self._flow.fluid.t_inlet
+        value = self._flow.convert(self._values[old], old, new, t)
+        if value is None:
+            return
+        base = self._base                            # hin und zurück: wieder genau der gespeicherte Wert
+        exact = base is not None and base.kind == new and math.isclose(value, base.value, rel_tol=1e-9)
+        self._values[new] = base.value if exact else value
 
     def _on_goal(self, quantity: str, from_conv: bool) -> None:
         box, conv = self.goal_boxes[quantity], self.conv_boxes[quantity]
@@ -849,7 +936,8 @@ class BoundaryMixin(WallBoundaryMixin):
         self.boundary_page.load(
             cond or template, items=self._boundary_items(setup), current=self._bc, ptype=ptype or WALL,
             liquid=f.kind == "liquid", diameter=opening.diameter if opening else 0.0, defaults=self._defaults(f),
-            temperature=f.t_inlet, partner=self._partner(conds, name))
+            temperature=f.t_inlet, partner=self._partner(conds, name),
+            flow=FlowBasis(f, opening.area if opening else 0.0))
         self._boundary_show_goals()
         self.boundary_page.set_messages(self._fluid_problems(setup, f))
         self._wall_reset()
@@ -978,7 +1066,8 @@ class BoundaryMixin(WallBoundaryMixin):
                 self.boundary_page.set_items(self._boundary_items(setup), self._bc)
                 self.boundary_page.set_context(liquid=f.kind == "liquid",
                                                diameter=opening.diameter if opening else 0.0,
-                                               partner=self._partner(self._conditions(key, setup), name))
+                                               partner=self._partner(self._conditions(key, setup), name),
+                                               flow=FlowBasis(f, opening.area if opening else 0.0))
                 self.boundary_page.set_messages(self._fluid_problems(setup, f))
                 title = next((condition_titles(setup.fluids)[(key, i)] for i, c in enumerate(f.conditions())
                               if c.name == name), None)

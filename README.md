@@ -14,7 +14,7 @@ OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post
 ## Was es kann
 
 - **Einzelne Fluide:** Rohre, Bögen, Verteiler; Druckverlust, Volumenströme, Kennlinie, Netzstudie mit GCI
-- **Wärmetauscher und Baugruppen:** Fluide und Festkörper gekoppelt (CHT), eigener Löser oder OpenFOAM
+- **Wärmetauscher und Baugruppen:** Fluide und Festkörper gekoppelt (CHT) mit OpenFOAM
   `chtMultiRegionSimpleFoam`, temperaturabhängige Stoffwerte, Kondensation
 - **Festigkeit nach CFD:** Wärmespannungen mit CalculiX aus den berechneten Temperaturen
 - **Auswertung:** Schnitte, Stromlinien, Isoflächen, Berichte als PDF und Word, Export nach Excel
@@ -28,6 +28,8 @@ Umlenkbleche lenken das Wasser quer über die Rohre, insgesamt fließen beide im
 155 °C ab, das Wasser erwärmt sich um etwa 7 K. Übertragen werden rund 6 kW.
 
 Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`).
+Das fertig gerechnete Beispiel liegt bei (**Hilfe → Beispiel Wärmetauscher öffnen**), seine Energiebilanz schließt auf
+1 %. Alle Bilder zeigen dieses Ergebnis.
 
 ![Rohrbündel-Wärmeübertrager im Längsschnitt: Temperatur von Abgas und Stahl, Stromlinien des Wassers im Mantel](docs/bilder/rohrbuendel_stromlinien.png)
 
@@ -104,8 +106,7 @@ Auszug aus der [Validierung](cfd_studio/docs/validierung.md):
 
 ## Bekannte Grenzen
 
-- Der eigene Löser rechnet die Strömung mit konstanter Dichte. Für den Druckverlust stark abkühlender Gase ist der
-  OpenFOAM-Löser maßgeblich.
+- Kondensation rechnet ohne Wasserfilm und ohne Nebel im Gas. Störfall und Lastprofil gibt es mit OpenFOAM noch nicht.
 - OpenFOAM verträgt keine Leerzeichen in Pfaden.
 - Oberfläche und Dokumentation gibt es nur auf Deutsch.
 - API-Schlüssel für den KI-Assistenten stehen im Klartext in den Benutzereinstellungen.

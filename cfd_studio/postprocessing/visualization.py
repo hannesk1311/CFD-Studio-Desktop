@@ -62,21 +62,22 @@ class FieldInfo:
     wall_only: bool = False     # nur auf der Wand definiert (z. B. Wärmestromdichte)
 
 
-SW = register_colormap()        # Farbskala wie in SolidWorks (Blau → Rot)
+register_colormap()             # Regenbogen „solidworks“ bleibt an der Farbskala wählbar
+FLOW, HEAT = "turbo", "inferno"     # Standard: Strömungsgrößen, Temperatur
 FIELDS = {
-    "U_mag": FieldInfo("U_mag", "Geschwindigkeit |U|", "m/s", SW),
-    "U_z": FieldInfo("U_z", "Axialgeschwindigkeit", "m/s", SW),
-    "vx": FieldInfo("vx", "Geschwindigkeit X", "m/s", SW),
-    "vy": FieldInfo("vy", "Geschwindigkeit Y", "m/s", SW),
-    "vz": FieldInfo("vz", "Geschwindigkeit Z", "m/s", SW),
-    "vorticity": FieldInfo("vorticity", "Wirbelstärke", "1/s", SW),
-    "p_pa": FieldInfo("p_pa", "Relativdruck", "Pa", SW),
-    "p_abs": FieldInfo("p_abs", "Absolutdruck", "Pa", SW),
-    "p_total": FieldInfo("p_total", "Totaldruck", "Pa", SW),
-    "k": FieldInfo("k", "Turbulente kinetische Energie", "m²/s²", SW),
-    "nut": FieldInfo("nut", "Turbulente Viskosität", "m²/s", SW),
-    "T": FieldInfo("T", "Temperatur", "°C", SW),
-    "wallHeatFlux": FieldInfo("wallHeatFlux", "Wandwärmestromdichte", "W/m²", SW, wall_only=True),
+    "U_mag": FieldInfo("U_mag", "Geschwindigkeit |U|", "m/s", FLOW),
+    "U_z": FieldInfo("U_z", "Axialgeschwindigkeit", "m/s", FLOW),
+    "vx": FieldInfo("vx", "Geschwindigkeit X", "m/s", FLOW),
+    "vy": FieldInfo("vy", "Geschwindigkeit Y", "m/s", FLOW),
+    "vz": FieldInfo("vz", "Geschwindigkeit Z", "m/s", FLOW),
+    "vorticity": FieldInfo("vorticity", "Wirbelstärke", "1/s", FLOW),
+    "p_pa": FieldInfo("p_pa", "Relativdruck", "Pa", FLOW),
+    "p_abs": FieldInfo("p_abs", "Absolutdruck", "Pa", FLOW),
+    "p_total": FieldInfo("p_total", "Totaldruck", "Pa", FLOW),
+    "k": FieldInfo("k", "Turbulente kinetische Energie", "m²/s²", FLOW),
+    "nut": FieldInfo("nut", "Turbulente Viskosität", "m²/s", FLOW),
+    "T": FieldInfo("T", "Temperatur", "°C", HEAT),
+    "wallHeatFlux": FieldInfo("wallHeatFlux", "Wandwärmestromdichte", "W/m²", HEAT, wall_only=True),
 }
 
 
@@ -117,6 +118,7 @@ class ResultData:
     solid: bool = False                 # Festkörperbereich (nur Temperatur)
     rho: float | None = None            # Bezugsdichte (Totaldruck)
     p_ref: float | None = None          # Pa absolut, auf den sich p_pa bezieht; None = unbekannt
+    region: str = ""                    # Name des Bereichs bei mehreren Fluiden und Festkörpern
 
     @property
     def generic(self) -> bool:
@@ -248,6 +250,8 @@ def _read_centerline(case_dir: Path, bounds) -> Centerline | None:
         if meta.get("case_type") == "BendGeometry" and geom:
             bend = BendGeometry(**geom)
             return Centerline(bend.centerline_length, bend.radius, bend)
+    if (case_dir / "wandpatches.txt").exists():       # Bereich eines OpenFOAM-CHT-Laufs: ebenfalls kein Rohr
+        return None
     b = bounds
     return Centerline(b[5] - b[4], 0.5 * max(b[1] - b[0], b[3] - b[2]))
 
@@ -335,6 +339,9 @@ def load_case_result(case_dir: Path, density: float) -> ResultData:
     if boundary is not None and "inlet" in boundary.keys():
         i = boundary["inlet"]
         inlet = i if isinstance(i, pv.PolyData) else i.extract_surface(algorithm="dataset_surface")
+    elif boundary is not None and wall_list.exists():      # OpenFOAM-CHT-Bereich: Öffnungen mit eigenen Namen
+        walls = set(wall_list.read_text(encoding="utf-8").split())
+        inlet = _inflow([boundary[n] for n in boundary.keys() if n not in walls])
     return ResultData(internal, wall, centerline, float(latest.name), inlet, rho=density,
                       p_ref=reference_pressure(case_dir))
 
@@ -397,11 +404,33 @@ def load_cht_live(case_dir: Path, latest: Path, fluids: dict[str, tuple[float, f
                     arrays["p_pa"] = np.asarray(arrays["p"]) - fluids[r][1]
         if r in fluids:
             rho, p_out = fluids[r]
-            out.append(ResultData(g, None, None, float(latest.name), rho=rho, p_ref=p_out))
+            out.append(ResultData(g, None, None, float(latest.name), rho=rho, p_ref=p_out, region=r))
         else:
             out.append(ResultData(g, g.extract_surface(algorithm="dataset_surface"), None, float(latest.name),
-                                  solid=True))
+                                  solid=True, region=r))
     return out
+
+
+def _inflow(patches: list) -> pv.PolyData | None:
+    """Die Öffnungen, durch die das Fluid eintritt (Randflächen zeigen in OpenFOAM nach außen)."""
+    found = []
+    for patch in patches:
+        if patch is None or not patch.n_cells:
+            continue
+        s = patch if isinstance(patch, pv.PolyData) else patch.extract_surface(algorithm="dataset_surface")
+        u = s.cell_data["U"] if "U" in s.cell_data else s.point_data_to_cell_data().cell_data.get("U")
+        if u is None:
+            continue
+        n = s.compute_normals(cell_normals=True, point_normals=False, consistent_normals=False,
+                              auto_orient_normals=False, split_vertices=False).cell_data["Normals"]
+        area = np.abs(np.asarray(s.compute_cell_sizes(length=False, volume=False).cell_data["Area"]))
+        through = float(np.sum(np.einsum("ij,ij->i", np.asarray(u), np.asarray(n)) * area))
+        if through < -0.05 * float(np.sum(np.linalg.norm(u, axis=1) * area)):     # nicht Symmetrie, nicht Auslass
+            found.append(s)
+    if not found:
+        return None
+    out = found[0].merge(found[1:]) if len(found) > 1 else found[0]
+    return out if isinstance(out, pv.PolyData) else out.extract_surface(algorithm="dataset_surface")
 
 
 def load_solid_result(case_dir: Path) -> ResultData:
@@ -1250,14 +1279,16 @@ def build_geometry_scene(plotter, surface: pv.PolyData, highlight_face: int | No
                          show_labels: bool = True, refinements=(), selected: int | None = None,
                          extra_surfaces: tuple = (), show_edges: bool = True, section=None,
                          labels: dict | None = None, callouts: dict | None = None, overlays: tuple = (),
-                         ghost: bool = False) -> None:
+                         ghost: bool = False, names: dict | None = None) -> None:
     """STEP-Oberfläche, gefärbt nach Zuordnung; ausgewählte Fläche gelb; Flächenkanten schwarz.
     Lokale Netze: Bereiche als halbtransparente Körper, Flächen orange.
     ``section``: Schnitt (Achse, Lage 0…1, Seite wechseln) – zeigt innere Flächen.
     ``labels``: eigene Beschriftung je Flächennummer (Standard: „F<n>“ an allen Flächen).
     ``callouts``: Fahnen an Randbedingungen, je Flächennummer (Text, Art inlet/outlet/wall, hervorgehoben).
     ``overlays``: zusätzliche Körper oder Linien darüber (Deckel, Leckageweg) als dict mit ``mesh``, ``color`` und
-    wahlweise ``opacity``, ``width``, ``label``. ``ghost``: Modell durchscheinend, damit man sie innen sieht."""
+    wahlweise ``opacity``, ``width``, ``label``, ``name`` (Darsteller) und ``region`` (Netzbereich: Modell leicht
+    durchscheinend). ``ghost``: Modell durchscheinend, damit man sie innen sieht. ``names``: Nummer eines lokalen
+    Netzes → Namen der Darsteller (Körper, Kanten), damit sich der Bereich mit der Maus ziehen lässt."""
     from matplotlib.colors import ListedColormap
 
     plotter.clear()
@@ -1271,10 +1302,11 @@ def build_geometry_scene(plotter, surface: pv.PolyData, highlight_face: int | No
         surface = surface.clip(normal=plane[0], origin=plane[1])
         extra_surfaces = tuple((n, x.clip(normal=plane[0], origin=plane[1])) for n, x in extra_surfaces)
     cmap, clim = ListedColormap(ROLE_COLORS), (-0.5, len(ROLE_COLORS) - 0.5)
-    opacity = 0.18 if ghost else 0.55 if any(r.kind != "faces" for r in refinements) else 1.0
+    regions = any(r.kind != "faces" for r in refinements) or any(o.get("region") for o in overlays)
+    opacity = 0.18 if ghost else 0.55 if regions else 1.0
     for o in overlays:
         plotter.add_mesh(o["mesh"], color=o["color"], opacity=o.get("opacity", 1.0), line_width=o.get("width", 2),
-                         show_scalar_bar=False)
+                         show_scalar_bar=False, name=o.get("name"))
         if o.get("label"):
             at = o.get("at", o["mesh"].center)
             plotter.add_point_labels(np.array([at]), [o["label"]], font_size=13, point_size=8, point_color=o["color"],
@@ -1341,10 +1373,13 @@ def build_geometry_scene(plotter, surface: pv.PolyData, highlight_face: int | No
                                  show_scalar_bar=False)
             continue
         shape = refinement_shape(r)
+        body, outline = (names or {}).get(i, (None, None))
         plotter.add_mesh(shape, color=REFINE_COLOR, opacity=0.35 if strong else 0.12,
-                         show_scalar_bar=False)
-        plotter.add_mesh(shape.extract_feature_edges(45), color=REFINE_COLOR,
-                         line_width=3 if strong else 1, show_scalar_bar=False)
+                         show_scalar_bar=False, name=body)
+        edges = shape.extract_feature_edges(45)
+        if edges.n_points:                             # eine Kugel hat keine Kanten
+            plotter.add_mesh(edges, color=REFINE_COLOR, line_width=3 if strong else 1, show_scalar_bar=False,
+                             name=outline)
     if highlight_face is not None and surface.n_cells:
         sel = surface.extract_cells(np.flatnonzero(faces_of == highlight_face))
         if sel.n_cells:

@@ -21,11 +21,13 @@ Vernetzung und Fallaufbau ohne erneutes Lesen der STEP-Datei nutzen.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
 import os
 import re
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -645,7 +647,7 @@ def _assembly_spaces(gmsh, solids, names, colors, ignored, lids, discs, symmetry
     if not flow:
         raise StepImportError(
             "Kein Strömungsraum mit Ein- und Auslass gefunden. Bitte an jeder Öffnung einen Deckel "
-            "(Bauteilname „Deckel…“) in die Baugruppe einfügen, wie für SolidWorks Flow Simulation. Ist der Körper "
+            "(Bauteilname „Deckel…“) in die Baugruppe einfügen. Ist der Körper "
             "selbst das Strömungsvolumen (z. B. das Wasser im Rohr), über Datei → STEP importieren neu "
             "importieren und „Strömungsvolumen“ wählen.")
     say(f"{len(flow)} Strömungsräume, {len(groups) - len(flow)} Hohlräume ohne Strömung ausgeschlossen")
@@ -984,10 +986,15 @@ def _occ_triangulation(gmsh, faces: list[int], size: float, work: Path) -> tuple
     from scipy.spatial import cKDTree
 
     occ = gmsh.model.occ
-    brep = Path(work) / "zerlegt.brep"
-    gmsh.write(str(brep))
+    # eigener Name je Aufruf: Vorschau und Zerlegung laufen auch gleichzeitig im selben Ordner
+    brep = Path(work) / f"zerlegt_{os.getpid()}_{uuid.uuid4().hex[:8]}.brep"
     shape = TopoDS_Shape()
-    BRepTools.Read_s(shape, str(brep), BRep_Builder())
+    try:
+        gmsh.write(str(brep))
+        BRepTools.Read_s(shape, str(brep), BRep_Builder())
+    finally:
+        with contextlib.suppress(OSError):        # z. B. vom Virenscanner noch geöffnet
+            brep.unlink(missing_ok=True)
     # gmsh schreibt BREP in Metern (OCCTargetUnit M) – Toleranzen entsprechend
     BRepMesh_IncrementalMesh(shape, max(size / 40, 1e-5), False, 0.12, True)   # feiner: dünne Wände
     occ_c, occ_a, occ_t = [], [], []
@@ -1037,7 +1044,6 @@ def _occ_triangulation(gmsh, faces: list[int], size: float, work: Path) -> tuple
             bad.append((f, a, float(dd[0])))
             continue
         out[f] = occ_t[min(cand)[2]]
-    brep.unlink(missing_ok=True)
     if len(bad) > max(10, len(faces) // 100):
         return {}, list(faces)             # Zuordnung unsicher: lieber alles mit gmsh
     return out, [b[0] for b in bad]        # wenige Ausreißer: nur diese Flächen mit gmsh triangulieren

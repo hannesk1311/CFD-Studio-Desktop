@@ -3,8 +3,8 @@
 Prüft in dieser Reihenfolge, was auf dem Rechner funktionieren muss:
 1. Baugruppe zerlegen (CAD-Import, Flächen, Bauteile),
 2. Netz erzeugen (Hintergrundnetz, Verfeinerung, Bereiche; mit mehreren Prozessen wie bei dir),
-3. Strömung und Wärme mit dem CFD-Studio-Löser,
-4. Dieselbe Rechnung mit OpenFOAM, gestartet mit den Ergebnissen aus Schritt 3.
+3. Strömung jedes Fluids mit OpenFOAM (Startwerte),
+4. Strömung und Wärme gekoppelt mit OpenFOAM, gestartet mit den Ergebnissen aus Schritt 3.
 
 Jeder Schritt meldet „OK“ oder den genauen Fehler; danach folgende Schritte entfallen. Die
 Rechnung ist kurz (wenige hundert Iterationen), sie prüft Funktion, nicht Genauigkeit.
@@ -58,7 +58,7 @@ def _outlets(summary: dict) -> str:
 
 def run_selftest(runner, work: Path, n_processes: int = 1, on_line=None) -> list[SelfTestStep]:
     """Führt die Schritte aus; liefert die Ergebnisse in Reihenfolge."""
-    from cfd_studio.core.cht_workflow import run_cht, run_cht_openfoam, run_mesh
+    from cfd_studio.core.cht_workflow import openfoam_start_values, run_cht_openfoam, run_mesh
     from cfd_studio.geometry.cht_geometry import analyze_assembly_process
     from cfd_studio.core.cht_project import SYMMETRY_CHOICES
     from cfd_studio.solver.cht_case import ChtSetup
@@ -69,7 +69,7 @@ def run_selftest(runner, work: Path, n_processes: int = 1, on_line=None) -> list
     sym_key = cfg.get("symmetry", "") or "none"
     sym = SYMMETRY_CHOICES.get(sym_key, SYMMETRY_CHOICES["none"])[1]
     geo_dir, mesh_dir = work / "geometrie", work / "netz"
-    own_dir, of_dir = work / "lauf_eigen", work / "lauf_openfoam"
+    of_dir = work / "lauf_openfoam"
 
     # 1. Baugruppe zerlegen
     try:
@@ -96,22 +96,21 @@ def run_selftest(runner, work: Path, n_processes: int = 1, on_line=None) -> list
         out.append(SelfTestStep("Netz erzeugen", False, f"{type(exc).__name__}: {exc}"))
         return out
 
-    # 3. CFD-Studio-Löser
+    # 3. Strömungen (Startwerte)
     try:
-        res = run_cht(geo, geo_dir, setup, mesh_dir, own_dir, runner, say, n_processes=n_processes, max_passes=1)
-        bal = res.get("balance_error")
-        if not _finite(bal) or abs(bal) > BALANCE_LIMIT:
-            raise RuntimeError(f"Energiebilanz {bal} (erlaubt bis {BALANCE_LIMIT:.0%}); {_outlets(res)}")
-        out.append(SelfTestStep("Rechnung (CFD-Studio-Löser)", True, f"{_outlets(res)}, Bilanz {abs(bal):.1%}"))
+        setup.solver = "openfoam"
+        start = openfoam_start_values(geo, geo_dir, setup, mesh_dir, of_dir, runner, say, n_processes, None)
+        if start is None:
+            raise RuntimeError("keine Strömung konnte gerechnet werden")
+        out.append(SelfTestStep("Strömung (OpenFOAM)", True, "Startwerte berechnet"))
     except Exception as exc:  # noqa: BLE001
-        out.append(SelfTestStep("Rechnung (CFD-Studio-Löser)", False, f"{type(exc).__name__}: {exc}"))
+        out.append(SelfTestStep("Strömung (OpenFOAM)", False, f"{type(exc).__name__}: {exc}"))
         return out
 
     # 4. OpenFOAM, Startwerte aus Schritt 3
     try:
-        setup_of = ChtSetup.from_dict({**setup.to_dict(), "solver": "openfoam"})
-        res = run_cht_openfoam(geo, setup_of, mesh_dir, of_dir, runner, say, n_processes=n_processes,
-                               init_from=own_dir, stop_on_goals=False)
+        res = run_cht_openfoam(geo, setup, mesh_dir, of_dir, runner, say, n_processes=n_processes,
+                               init_from=start, stop_on_goals=False)
         bal = res.get("balance_error")
         if not _finite(bal) or abs(bal) > BALANCE_LIMIT:
             raise RuntimeError(f"Energiebilanz {bal} (erlaubt bis {BALANCE_LIMIT:.0%}); {_outlets(res)}")

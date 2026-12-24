@@ -50,7 +50,7 @@ def project(tmp_path_factory):
     a.execute("neu", {"symmetrie": "none"})
     assert "Übernommen." in a.execute("setup", {"aenderung": SETUP})
     a.execute("netz", {})
-    out = a.execute("rechnen", {"cfdstudio": True})     # schneller Löser; OpenFOAM ist Standard, braucht länger
+    out = a.execute("rechnen", {})
     assert "Fehler" not in out[-300:], out[-2000:]
     assert "Energiebilanz: ok" in out, out[-2000:]                      # Wärme fließt wirklich
     runs = sorted(d.name for d in (a.project_dir / "laeufe").iterdir() if (d / "cht_ergebnis.json").exists())

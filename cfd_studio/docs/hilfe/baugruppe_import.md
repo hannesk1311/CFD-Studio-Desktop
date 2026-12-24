@@ -19,9 +19,11 @@ wie in SolidWorks Flow mit „Wärmeleitung in Festkörpern“.
    Wärmeleitung in Festkörpern ein. **STEP importieren** in ein
    vorhandenes Projekt geht genauso.
 2. Im Analysebaum **Geometrie** einstellen:
-   - **Modell**: ganzes Bauteil oder **Halbmodell** mit Symmetrieebene.
+   - **Modell**: Vorgabe ist das ganze Bauteil. Ein **Halbmodell** mit
+     Symmetrieebene rechnet CFD Studio nur, wenn du es hier einstellst.
      Halbmodelle rechnen etwa doppelt so schnell. Durchsätze gelten dann
      für die Hälfte.
+     Beim Import einer anderen Datei gilt wieder das ganze Bauteil.
    - **Weglassen**: Namensteile, z. B. „Schraube“. Deren Raum wird
      Fluid.
    - **Poröse Teile**: z. B. „Lochblech“. Sie werden als Druckverlust
@@ -48,11 +50,14 @@ Schrauben, Muttern, Dichtungen und andere Kleinteile stören das Netz und verän
 So nimmst du sie aus der Berechnung:
 
 1. Auf der Seite **Geometrie prüfen** in der Bauteilliste den Haken wegnehmen. Für viele Kleinteile:
-   **„Schrauben und Kleinteile …“** (oder Rechtsklick auf „Geometrie“ → „Von der Simulation ausschließen …“).
+   **„Teile ausschließen oder zurückholen …“** (oder Rechtsklick auf „Geometrie“ → „Bauteile ausschließen oder zurückholen …“).
 2. Im Fenster stehen alle Bauteile nach Namen gruppiert, mit Anzahl und Volumen je Teil. **„Schrauben und
    Kleinteile vorschlagen“** hakt Teile an, deren Name nach Schraube/Mutter/Scheibe klingt, und kleine Teile
    (höchstens 2 cm³), die mindestens 4-mal vorkommen. Prüfe die Auswahl und ändere sie bei Bedarf.
 3. Nach **OK** zerlegt CFD Studio die Baugruppe neu. Deine Einstellungen bleiben erhalten.
+
+**Zurückholen:** Dasselbe Fenster öffnen. Ausgeschlossene Teile stehen oben und sind angehakt. Haken weg,
+**OK**, neu zerlegen. Prüfe danach den Werkstoff, CFD Studio schlägt ihn neu vor.
 
 Die Namen landen im Feld **„Weglassen“**. Ausgeschlossene Teile fehlen im Modell, ihre Bohrungen bleiben leer.
 Ein Name schließt alle Teile aus, deren Name ihn enthält; `=Name` trifft nur genau diesen Namen.

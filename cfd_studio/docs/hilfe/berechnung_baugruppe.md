@@ -3,13 +3,11 @@
 ## So geht's
 
 1. **Berechnung starten** (F5) öffnet das Fenster **Ausführen**, der Knopf **Ausführen** beginnt.
-2. Ablauf beim CFD-Studio-Löser:
-   - die Strömungen aller Fluide gleichzeitig (OpenFOAM)
-   - dann die gekoppelte Wärme in Fluiden und Festkörpern, in mehreren
-     Durchläufen
-   - zuletzt der Druckverlust mit ρ(T)
+2. Ablauf:
+   - zuerst nur die Strömungen aller Fluide gleichzeitig, als Startwerte
+   - dann Strömung und Wärme in Fluiden und Festkörpern gekoppelt
 3. Unten rechts zeigen ein **Fortschrittsbalken** und die **Restzeit**
-   den Stand: erst die Strömungen, dann die Durchläufe der Energierechnung.
+   den Stand: erst die Strömungen, dann die gekoppelte Rechnung.
    Die Restzeit ist am Anfang geschätzt und wird genauer, je länger die
    Rechnung läuft.
 4. Reiter **Konvergenz**: Residuen und Druckverlauf je Fluid.
@@ -34,7 +32,7 @@ Knöpfe: **Ausführen**, **Schließen**, **Hilfe**. Wann die Rechnung endet, ste
 - **Vorherige Ergebnisse heranziehen** (Startwerte vom letzten Lauf) spart Iterationen, auch nach
   einer Netzänderung.
 - **Berechnung fortsetzen** rechnet einen vorhandenen Lauf mit weiteren
-  Iterationen weiter. Beim CFD-Studio-Löser muss das Netz noch passen.
+  Iterationen weiter.
 
 ## Zwischenstände während der Rechnung
 

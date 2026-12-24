@@ -122,7 +122,7 @@ class GeometryMixin:
         self.part_tree.setToolTip("Haken weg: Das Teil wird nicht mitgerechnet, sein Raum wird Fluid.")
         self.part_tree.itemChanged.connect(self._on_part_check)
         gl.addWidget(self.part_tree)
-        self.exclude_btn = QPushButton("Schrauben und Kleinteile …")
+        self.exclude_btn = QPushButton("Teile ausschließen oder zurückholen …")
         self.exclude_btn.setToolTip("Bauteile aus der Berechnung nehmen, z. B. Schrauben und Muttern. "
                                     "Ein Vorschlag erkennt Schrauben und Kleinteile.")
         self.exclude_btn.clicked.connect(lambda: self.exclude_from_simulation())

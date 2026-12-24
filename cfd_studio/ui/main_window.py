@@ -443,8 +443,8 @@ class MainWindow(QMainWindow):
                                 lambda: self.show_assistant())
         self.act_chat_bridge = mk("&Chat-Brücke (Copilot ohne Dateizugriff) …", None, lambda: self.show_chat_bridge())
         self.act_example = mk("&Beispielprojekt öffnen (90°-Rohrbogen)", None, lambda: self.open_example())
-        self.act_example_hx = mk("Beispiel &Wärmetauscher öffnen (Doppelrohr-Baugruppe, Abgas/Wasser)", None,
-                                 lambda: self.open_example_exchanger())
+        self.act_example_bundle = mk("Beispiel &Wärmetauscher öffnen (Rohrbündel, fertig gerechnet, Abgas/Wasser)", None,
+                                     lambda: self.open_example_bundle())
         self.act_help = mk("CFD Studio &Hilfe", QKeySequence("F1"), lambda: self.show_help())
         self.act_help.setShortcutContext(Qt.ApplicationShortcut)
         self.act_guide_start = mk("&Erste Schritte", None, lambda: self._open_doc("erste_schritte.md"))
@@ -525,7 +525,7 @@ class MainWindow(QMainWindow):
         m_help.addSeparator()
         m_help.addAction(self.act_guide_start)
         m_help.addAction(self.act_example)
-        m_help.addAction(self.act_example_hx)
+        m_help.addAction(self.act_example_bundle)
         m_help.addAction(self.act_guide_heat)
         m_help.addAction(self.act_guide_quality)
         m_help.addSeparator()
@@ -577,7 +577,7 @@ class MainWindow(QMainWindow):
                         (self.insert_extras.export.menuAction(), "export")):
             a.setIcon(icon(name))
 
-        # Befehlsleiste und „Extras ▸ Flow Simulation“ wie in SolidWorks Flow Simulation
+        # Befehlsleiste und „Extras ▸ Alle Befehle“
         self.flow_commands = FlowCommands(self)
         self.commands = CommandManager(self.flow_commands.ribbon_groups(), self)
         self.addToolBar(self.commands)
@@ -1302,6 +1302,70 @@ class MainWindow(QMainWindow):
             hint=f"Beispielprojekt angelegt in {parent} – nach dem Zerlegen „Netz erzeugen“, dann „Berechnung starten“.")
         return self.project if project is not None else None
 
+    def open_example_bundle(self, parent: Path | None = None, source: Path | None = None) -> pm.Project | None:
+        """Beispiel Rohrbündel-Wärmeübertrager mit fertigem Netz und Ergebnis: auspacken und anzeigen."""
+        import lzma
+        import zipfile
+        from concurrent.futures import ThreadPoolExecutor
+
+        from PySide6.QtWidgets import QProgressDialog
+
+        from cfd_studio.core import example_bundle
+
+        source = source or Path(__file__).resolve().parents[1] / "examples" / "rohrbuendel_fertig.cfdbeispiel"
+        if not source.exists():                      # ohne Ergebnisdatei: Modell und Einstellungen, selbst rechnen
+            return self.open_example_exchanger(parent, "rohrbuendel_waermetauscher", "Beispiel_Rohrbuendel",
+                                               "Beispiel Rohrbündel wird zerlegt – danach „Netz erzeugen“ "
+                                               "(ca. 1,4 Mio. Zellen) und „Berechnung starten“.")
+        if self._busy() or not self._confirm_discard():
+            return None
+        parent = Path(parent) if parent else (example_parent_dir() or Path.home())
+        parent.mkdir(parents=True, exist_ok=True)
+        base = name = "Beispiel_Rohrbuendel"
+        k = 1
+        while (parent / name).exists():
+            k += 1
+            name = f"{base}_{k}"
+        broken = (pm.ProjectError, OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, lzma.LZMAError)
+        try:
+            need = example_bundle.size(source)
+        except broken as exc:
+            QMessageBox.critical(self, APP_NAME, f"Die Beispieldatei ist beschädigt:\n{exc}")
+            return None
+        if shutil.disk_usage(parent).free < 1.2 * need:
+            QMessageBox.warning(self, APP_NAME, f"Für das Beispiel werden rund {need / 1e9:.1f} GB in {parent} "
+                                                "gebraucht. So viel ist dort nicht frei.")
+            return None
+        folder = parent / name
+        dlg = QProgressDialog("Beispiel mit Netz und Ergebnis wird ausgepackt …", None, 0, 1000, self)
+        dlg.setWindowTitle("Beispiel Rohrbündel")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        done = [0.0]
+        try:
+            project = pm.create_project(parent, name)
+            with ThreadPoolExecutor(1) as pool:
+                job = pool.submit(example_bundle.unpack, source, folder, lambda x: done.__setitem__(0, x))
+                while not job.done():
+                    dlg.setValue(int(990 * done[0]))
+                    QApplication.processEvents()
+                    time.sleep(0.03)
+                job.result()
+            project.analysis = "assembly"
+            pm.save_project(project)
+        except broken as exc:
+            if folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)       # eben erst angelegt, nur halb ausgepackt
+            QMessageBox.critical(self, APP_NAME, f"Das Beispiel konnte nicht angelegt werden:\n{exc}")
+            return None
+        finally:
+            dlg.close()
+        self._remember(project.path)
+        self._load_project_into_ui(project)
+        self.stage_label.setText(f"Beispiel Rohrbündel mit fertigem Ergebnis angelegt in {folder}")
+        return project
+
     def open_example_exchanger(self, parent: Path | None = None, stem: str = "doppelrohr_waermetauscher",
                                base: str = "Beispiel_Waermetauscher", hint: str | None = None,
                                flow_volume: bool = False) -> pm.Project | None:
@@ -1516,7 +1580,8 @@ class MainWindow(QMainWindow):
 
     def _on_start_action(self, key: str) -> None:
         {"wizard": lambda: self.run_wizard(), "template": lambda: self.new_from_template(), "open": lambda: self.open_project(),
-         "example": lambda: self.open_example(), "example_hx": lambda: self.open_example_exchanger(),
+         "example": lambda: self.open_example(),
+         "example_bundle": lambda: self.open_example_bundle(),
          "cht": lambda: self.new_assembly_project(), "guide": lambda: self._open_doc("erste_schritte.md")}[key]()
 
     def _update_recent_menu(self) -> None:
@@ -1725,7 +1790,7 @@ class MainWindow(QMainWindow):
         box.setText(f"Die Datei ist eine Baugruppe aus {len(parts)} Bauteilen ({shown}).")
         box.setInformativeText(
             "„Baugruppe“ (empfohlen): die Hohlräume werden zu Fluidräumen, die Bauteile zu Festkörpern "
-            "mit Werkstoff, offene Rohrenden zu Ein- und Auslässen – wie in SolidWorks Flow.\n\n"
+            "mit Werkstoff, offene Rohrenden zu Ein- und Auslässen.\n\n"
             "„Ein Körper“: alle Bauteile werden zu einem Körper vereinigt (nur Strömung, ohne Festkörper).")
         b_asm = box.addButton("Baugruppe", QMessageBox.AcceptRole)
         b_one = box.addButton("Ein Körper", QMessageBox.NoRole)
@@ -1972,8 +2037,9 @@ class MainWindow(QMainWindow):
 
     def _on_face_picked(self, tag: int) -> None:
         """Fläche in der 3D-Ansicht doppelt angeklickt → auf der Geometrie-Seite auswählen."""
-        if self.local_page.active() and self.local_page.kind() == "faces":
-            self.local_page.toggle_face(tag)
+        if self.local_page.active():                  # Klick neben den Griff eines Quaders schließt die Seite nicht
+            if self.local_page.kind() == "faces":
+                self.local_page.toggle_face(tag)
             return
         self.tree.select_page("geometry")
         self.geometry_panel.select_face(tag)

@@ -28,6 +28,10 @@ Programmordner in `PAKETVERSIONEN.txt`, die mitgelieferten Lizenztexte unter `py
 Gesamtprogramm gilt dann zusätzlich die AGPL-Anforderung zur Nutzung über ein Netzwerk: Wer eine veränderte Fassung
 über ein Netzwerk anbietet, muss den Nutzern den Quellcode zugänglich machen.
 
+**Hinweis zur Kondensationsbibliothek:** `cfd_studio/solver/foam_lib/windows/` enthält eine fertig übersetzte Erweiterung
+für OpenFOAM (GPL-3.0-or-later). Ihr Quelltext liegt daneben in `cfdsCondensation/`, das Übersetzungsskript in
+`tools/kondensation_windows/`. Sie benutzt Teile der OpenFOAM-Quellen (© OpenCFD Ltd und OpenFOAM Foundation).
+
 ## Getrennt installiert
 
 OpenFOAM für Windows (GPL-3.0-or-later) und Microsoft MPI (Lizenzbedingungen von Microsoft) sind nicht in der

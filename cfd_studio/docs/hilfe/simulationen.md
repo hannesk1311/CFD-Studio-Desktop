@@ -1,6 +1,6 @@
 # Mehrere Simulationen in einem Projekt
 
-Ein Projekt kann mehrere **Simulationen** enthalten – wie die Studien in SolidWorks Flow Simulation.
+Ein Projekt kann mehrere **Simulationen** enthalten.
 Jede Simulation hat eigene Einstellungen (Fluide, Randbedingungen, Wände, Rechensteuerung) und eigene Läufe.
 Geometrie, Bauteilzuordnung und Netz gehören zum Projekt.
 

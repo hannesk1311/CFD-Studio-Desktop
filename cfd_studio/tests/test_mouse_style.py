@@ -167,16 +167,19 @@ def test_options_rotate_speed_and_roundtrip():
     assert "Zoomstufe=1.40" in o.describe() and all(isinstance(v, tuple) for v in PRESETS.values())
 
 
-def test_result_colormap_is_solidworks_rainbow():
-    """Ergebnisfelder nutzen die SolidWorks-Skala Blau → Cyan → Grün → Gelb → Rot."""
+def test_result_colormaps():
+    """Temperatur „inferno“, Strömung „turbo“; die SolidWorks-Skala Blau → Rot bleibt wählbar."""
     import matplotlib
 
     from cfd_studio.postprocessing import visualization as vis
+    from cfd_studio.ui.overlays import ColorbarOverlay
 
     cm = matplotlib.colormaps["solidworks"]
     assert [tuple(round(x) for x in cm(v)[:3]) for v in (0.0, 0.25, 0.5, 0.75, 1.0)] == \
         [(0, 0, 1), (0, 1, 1), (0, 1, 0), (1, 1, 0), (1, 0, 0)]
-    assert {i.cmap for i in vis.FIELDS.values()} == {"solidworks"}
+    assert {k for k, i in vis.FIELDS.items() if i.cmap == "inferno"} == {"T", "wallHeatFlux"}
+    assert {i.cmap for i in vis.FIELDS.values()} == {"inferno", "turbo"}
+    assert "solidworks" in ColorbarOverlay.COLORMAPS
 
 
 # ---------------------------------------------------------------- Feinheiten wie in SolidWorks

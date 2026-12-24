@@ -22,7 +22,7 @@ import shutil
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 
@@ -168,17 +168,13 @@ def property_function(f: ChtFluidSetup):
 def condensation_input(f: ChtFluidSetup, fluid: Fluid) -> dict | None:
     """Wasserdampf eines Gases für die Kondensationsrechnung: Druck, Molmasse des trockenen Gases,
     Dampf-Massenanteil am Eintritt und zuströmender Dampf (kg/s). None ohne Wasserdampf."""
-    if f.kind != "gas" or not (f.fuel or f.water_fraction > 0):
-        return None
-    from cfd_studio.physics.combustion import flue_gas
+    from cfd_studio.solver.condensation import vapour_composition
 
-    g = flue_gas(f.fuel or "custom", f.air_ratio, f.p_outlet, f.water_fraction)
-    if g.x_h2o <= 0:
+    c = vapour_composition(f)
+    if c is None:
         return None
-    m_dry = (g.molar_mass - g.x_h2o * 18.015) / max(1.0 - g.x_h2o, 1e-6)
-    y_in = g.x_h2o * 18.015 / g.molar_mass
     m_flow = f.flow_value if f.flow_kind == "mass_flow" else f.flow_value * fluid.density
-    return {"p": f.p_outlet, "m_dry": m_dry, "y_in": y_in, "vapour_flow": m_flow * y_in, "dew_point": g.dew_point}
+    return {**c, "vapour_flow": m_flow * c["y_in"]}
 
 
 def _periodic_entries(a: str, b: str, kind: str) -> str:
@@ -403,12 +399,17 @@ def _face_triangles(mesh_dir: Path) -> dict:
 
 def _single_region_mesh(mesh_dir: Path, regions: list[str]) -> None:
     """Mit nur einem Bereich (Fluid ohne Festkörper) teilt splitMeshRegions nichts auf: das Netz an den Platz
-    des Bereichs legen."""
+    des Bereichs legen, dazu die Einstellungen, ohne die checkMesh je Bereich abbricht."""
     if len(regions) != 1:
         return
     source, target = mesh_dir / "constant" / "polyMesh", mesh_dir / "constant" / regions[0] / "polyMesh"
     if (source / "owner").exists() and not (target / "owner").exists():
         shutil.copytree(source, target, dirs_exist_ok=True)
+    for name in ("fvSchemes", "fvSolution"):
+        file, copy = mesh_dir / "system" / name, mesh_dir / "system" / regions[0] / name
+        if file.is_file() and not copy.exists():
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, copy)
 
 
 def missing_openings(mesh_dir: Path, setup: ChtSetup) -> list[str]:
@@ -1521,7 +1522,7 @@ def flow_reuse_key(f: ChtFluidSetup, t_mean: float, mesh_key: list) -> str:
 def run_cht(geo: ChtGeometry, geo_dir: Path, setup: ChtSetup, mesh_dir: Path, case_dir: Path,
             runner: CaseRunner, on_line: LineCallback | None = None, n_processes: int = 1,
             max_passes: int = 2, reuse_dir: Path | None = None, continue_from: Path | None = None,
-            extra_iterations: int = 0, map_from: Path | None = None) -> dict:
+            extra_iterations: int = 0, map_from: Path | None = None, flows_only: bool = False) -> dict:
     """Strömung aller Fluide und gekoppelte Energie rechnen; schreibt und liefert die Zusammenfassung.
 
     ``reuse_dir``: früherer Lauf; Strömungen mit gleichen Vorgaben (Fluid, Netz, Stoffwert-
@@ -1530,7 +1531,8 @@ def run_cht(geo: ChtGeometry, geo_dir: Path, setup: ChtSetup, mesh_dir: Path, ca
     ``continue_from`` + ``extra_iterations``: Strömungen des früheren Laufs ab dem letzten
     Zwischenstand weiterrechnen (wie „Berechnung fortsetzen“ in SolidWorks Flow).
     ``map_from``: früherer Lauf (auch auf einem anderen Netz) – neu zu rechnende Strömungen starten
-    aus seinen Feldern (``mapFields``) statt aus der Ruhe."""
+    aus seinen Feldern (``mapFields``) statt aus der Ruhe.
+    ``flows_only``: nur die Strömungen (OpenFOAM simpleFoam), keine Energierechnung mit dem eigenen Löser."""
     if continue_from is not None:
         reuse_dir = None
     from cfd_studio.solver.cht_energy import SolidInput, solve_cht
@@ -1676,6 +1678,9 @@ def run_cht(geo: ChtGeometry, geo_dir: Path, setup: ChtSetup, mesh_dir: Path, ca
                         runner.cancel()
                 if errors:
                     raise errors[0]
+        if flows_only:
+            return {"flows_only": True, "setup": setup.to_dict(),
+                    "fluids": {n: {"status": fl["status"], "density": fl["density"]} for n, fl in flows.items()}}
 
         for f in setup.fluids:
             sub = case_dir / f.name
@@ -1722,7 +1727,6 @@ def run_cht(geo: ChtGeometry, geo_dir: Path, setup: ChtSetup, mesh_dir: Path, ca
             t_mean[f.name] = round(new_mean[f.name], 1)
         say("CFD Studio: Stoffwerte passen nicht zur mittleren Temperatur – Strömung wird nachgerechnet.\n")
 
-    save_condensation_sources(case_dir, setup, getattr(result, "cond_sources", None))
     summary = {
         "wall_time_s": time.perf_counter() - t0,
         "setup": setup.to_dict(),
@@ -2266,17 +2270,83 @@ def initialize_from_run(case_dir: Path, setup: ChtSetup, src_run: Path, on_line:
     return done
 
 
+def estimated_start_temperatures(setup: ChtSetup) -> dict[str, float]:
+    """Geschätzte mittlere Temperatur (°C) je Bereich für den Start. Eine Flüssigkeit ändert ihre Temperatur wenig
+    (Einlasswert), ein Gas liegt ein Stück zwischen seinem Einlass und den übrigen Fluiden; Festkörper liegen nahe
+    der Flüssigkeit, weil sie viel besser kühlt als das Gas."""
+    out = {}
+    for f in setup.fluids:
+        others = [g.t_inlet for g in setup.fluids if g is not f]
+        out[f.name] = (f.t_inlet + 0.3 * (sum(others) / len(others) - f.t_inlet) if f.kind == "gas" and others
+                       else f.t_inlet)
+    liquid = [out[f.name] for f in setup.fluids if f.kind != "gas"]
+    near = liquid or list(out.values())
+    if near:
+        for s in setup.solids:
+            out[s.name] = sum(near) / len(near)
+    return out
+
+
+def _set_start_temperature(case_dir: Path, name: str, value: float) -> None:
+    path = Path(case_dir) / "0" / name / "T"
+    if not path.is_file():
+        return
+    text, n = re.subn(r"internalField\s+(?:non)?uniform\b[^;]*;", f"internalField   uniform {value + 273.15:.7g};",
+                      path.read_text(encoding="utf-8"), count=1)
+    if n:
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+ENERGY_FAST_AFTER = 100         # Iterationen (nach dem vorsichtigen Anlauf), bis die Temperaturen schneller folgen
+MAX_BALANCE_ERROR = 0.03        # Wärme an der Wand gegen Wärme aus Ein-/Austritt: vorher endet die Rechnung nicht
+
+
+def _wall_heat_now(case_dir: Path, name: str) -> float | None:
+    """Wandwärmestrom (W) eines Fluids aus der laufenden Rechnung (Summe über alle Wände, letzte Ausgabe)."""
+    files = sorted((Path(case_dir) / "postProcessing" / name / f"{name}_whf").glob("*/wallHeatFlux.dat"),
+                   key=lambda p: float(p.parent.name))
+    if not files:
+        return None
+    rows = [line.split() for line in files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip() and not line.startswith("#")]
+    rows = [r for r in rows if len(r) == 5]
+    return sum(float(r[4]) for r in rows if r[0] == rows[-1][0]) if rows else None
+
+
+def heat_balance_error(case_dir: Path, setup: ChtSetup, hists: dict, wet: Iterable[str] = ()) -> float | None:
+    """Größte Abweichung in der Wärmebilanz, bezogen auf den größten Wärmestrom: je Fluid Wandwärmestrom gegen
+    m·c_p·ΔT, je Festkörper Zufluss gegen Abfluss. Solange die Temperaturen noch wandern oder ein Bauteil sich
+    aufheizt, geht sie nicht auf, auch wenn sich der Druck längst nicht mehr ändert.
+    ``wet``: kondensierende Gase. Ihr Wandwärmestrom enthält die Verdampfungswärme nicht; sie prüft
+    ``condensation.convergence``. Kühlseite und Festkörper führen die ganze Wärme und zählen weiter mit.
+    None: nicht vergleichbar (Strahlung, kein nennenswerter Wärmestrom, reine Strömung ohne Wärme)."""
+    if setup.radiation != "off" or setup.isothermal():
+        return None
+    pairs = []
+    for f in setup.fluids:
+        if f.name in wet:
+            continue
+        q = hists.get(f.name, {}).get("heat_flow")
+        wall = _wall_heat_now(case_dir, f.name)
+        if q is None or not len(q[1]) or wall is None or f.periodic_pair or not f.is_classic_pair():
+            continue
+        pairs.append((float(q[1][-1]), wall))
+    for s in setup.solids:                      # Zufluss über alle Flächen + eigene Wärmequelle = 0
+        wall = _wall_heat_now(case_dir, s.name)
+        if wall is not None and not getattr(setup, "fixed_temperatures", None):
+            pairs.append((-setup.region_heat(s.name), wall))
+    scale = max((abs(a) for a, _ in pairs), default=0.0)
+    if scale < 1e-3:
+        return None
+    return max(abs(a - b) for a, b in pairs) / scale
+
+
 def apply_start_temperatures(case_dir: Path, setup: ChtSetup, say: LineCallback) -> None:
     """Eigene Anfangswerte eintragen (nach :func:`initialize_from_run`, sonst würden sie überschrieben):
     Temperaturen für alle Fluide/Festkörper, je Fluidteilraum Temperatur und Geschwindigkeit. Alles andere
     bleibt aus Vorlauf oder letztem Lauf."""
     def set_t(name: str, value: float) -> None:
-        path = Path(case_dir) / "0" / name / "T"
-        text, n = re.subn(r"internalField\s+(?:non)?uniform\b[^;]*;",
-                          f"internalField   uniform {value + 273.15:.7g};", path.read_text(encoding="utf-8"),
-                          count=1)
-        if n:
-            path.write_text(text, encoding="utf-8", newline="\n")
+        _set_start_temperature(case_dir, name, value)
 
     for label, value, regions in (("Fluide", setup.t_start_fluid, setup.fluids),
                                   ("Festkörper", setup.t_start_solid, setup.solids)):
@@ -2402,7 +2472,7 @@ def _time_folders(d: Path) -> dict[float, Path]:
         return {}
 
 
-RESTART_FIELDS = {"T", "p", "p_rgh", "U", "k", "omega", "epsilon", "nut", "alphat"}
+RESTART_FIELDS = {"T", "H2O", "p", "p_rgh", "U", "k", "omega", "epsilon", "nut", "alphat"}
 
 
 def _time_complete(folder: Path, start: Path) -> bool:
@@ -2431,101 +2501,59 @@ def drop_incomplete_times(case_dir: Path, t_resume: float) -> None:
                 shutil.rmtree(folder)
 
 
-COND_SOURCES_FILE = "kondensation_quellen.npz"
-
-
-def save_condensation_sources(case_dir: Path, setup: ChtSetup, sources) -> bool:
-    """Kondensationswärme (W je Festkörperzelle) eines Laufs ablegen, damit OpenFOAM sie übernehmen kann."""
-    if not sources or not setup.condensation:
-        return False
-    data = {s.name: np.asarray(a, float) for s, a in zip(setup.solids, sources) if a is not None and np.any(a > 0)}
-    if not data:
-        return False
-    np.savez_compressed(Path(case_dir) / COND_SOURCES_FILE, **data)
-    return True
-
-
-def load_condensation_sources(run_dir: Path) -> dict[str, np.ndarray]:
-    f = Path(run_dir) / COND_SOURCES_FILE
-    if not f.exists():
-        return {}
-    with np.load(f) as z:
-        return {k: z[k] for k in z.files}
-
-
-COND_ZONES = 40        # höchstens so viele Quellzonen je Festkörper (entlang der längsten Achse)
-
-
-def apply_condensation_sources(case_dir: Path, setup: ChtSetup, sources: dict[str, np.ndarray], runner: CaseRunner,
-                               on_line: LineCallback | None = None) -> float:
-    """Kondensationswärme als Wärmequellen in den Festkörpern des OpenFOAM-Falls.
-
-    OpenFOAM chtMultiRegionSimpleFoam kennt keine Wandkondensation. Die Wärme, die der CFD-Studio-Löser an
-    den kalten Wänden berechnet hat, wird deshalb als ``scalarSemiImplicitSource`` in den an die Gasseite
-    grenzenden Festkörperzellen eingetragen (wie im eigenen Löser). Die Zellen werden entlang der längsten
-    Achse zu höchstens :data:`COND_ZONES` Zonen gebündelt (je Zone eine Quelle). Liefert die Gesamtleistung (W)."""
-    from cfd_studio.solver.cht_case import _fmt
-    from cfd_studio.solver.case_generator import _header
-
-    case_dir = Path(case_dir)
-    total = 0.0
-    for region, w in sources.items():
-        if region not in {s.name for s in setup.solids}:
-            continue
-        w = np.asarray(w, float)
-        idx = np.flatnonzero(w > 0)
-        if not len(idx):
-            continue
-        mesh = foam_io._read_polymesh(case_dir / "constant" / region / "polyMesh")
-        centres, _ = foam_io.cell_geometry(mesh)
-        if len(w) != mesh.n_cells:
-            raise ValueError(f"Kondensationsquellen passen nicht zum Netz von {region} ({len(w)} ≠ {mesh.n_cells})")
-        axis = int(np.argmax(np.ptp(centres[idx], axis=0)))
-        order = idx[np.argsort(centres[idx, axis])]
-        groups = [g for g in np.array_split(order, min(COND_ZONES, len(order))) if len(g)]
-        actions, opts = "", ""
-        for k, g in enumerate(groups):
-            zone = f"kondensation_{k}"
-            actions += ("    {\n" f"        name    {zone};\n        type    cellZoneSet;\n        action  new;\n"
-                        "        source  labelToCell;\n        value   (" + " ".join(map(str, g.tolist())) + ");\n"
-                        "    }\n")
-            q = float(w[g].sum())
-            total += q
-            opts += (f"{zone}\n{{\n    type            scalarSemiImplicitSource;\n    active          yes;\n"
-                     f"    selectionMode   cellZone;\n    cellZone        {zone};\n    volumeMode      absolute;\n"
-                     f"    injectionRateSuSp\n    {{\n        h           ({_fmt(q)} 0);\n    }}\n}}\n\n")
-        sysd = case_dir / "system" / region
-        sysd.mkdir(parents=True, exist_ok=True)
-        (sysd / "topoSetDict").write_text(_header("dictionary", "topoSetDict", f"system/{region}")
-                                          + f"actions\n(\n{actions});\n", encoding="utf-8", newline="\n")
-        runner.run_step(case_dir, ["topoSet", "-region", region], f"topoSet_{region}", on_line)
-        fvo = case_dir / "constant" / region / "fvOptions"
-        head = fvo.read_text(encoding="utf-8") if fvo.exists() else _header("dictionary", "fvOptions",
-                                                                           f"constant/{region}")
-        fvo.write_text(head.rstrip("\n") + "\n\n" + opts, encoding="utf-8", newline="\n")
-    return total
-
-
 def openfoam_start_values(geo, geo_dir: Path, setup: ChtSetup, mesh_dir: Path, run_dir: Path, runner: CaseRunner,
-                          on_line: LineCallback | None, n_processes: int, init: Path | None) -> Path:
-    """Lauf, aus dem OpenFOAM startet. Ohne früheren Lauf schaukelte sich OpenFOAM bei großem Gasdurchsatz
-    auf (Absturz); mit Startwerten aus dem CFD-Studio-Löser lief derselbe Fall
-    stabil. Mit Kondensation liefert dieser Vorlauf zusätzlich die Kondensationswärme (Quellen für OpenFOAM).
-    ``init``: passender früherer Lauf (oder None). Liefert ``init`` oder den neuen Vorlauf ``run_dir/startwerte``."""
-    has_cond = init is not None and (Path(init) / COND_SOURCES_FILE).exists()
-    if init is not None and (has_cond or not setup.condensation):
+                          on_line: LineCallback | None, n_processes: int, init: Path | None) -> Path | None:
+    """Lauf, aus dem OpenFOAM startet. Aus der Ruhe schaukelt sich OpenFOAM bei großem Gasdurchsatz auf (Absturz).
+    Deshalb rechnet OpenFOAM (simpleFoam) zuerst nur die Strömung jedes Fluids; die Temperaturen schätzt
+    :func:`estimated_start_temperatures`.
+    ``init``: passender früherer Lauf (oder None). Liefert ``init`` oder den neuen Vorlauf ``run_dir/startwerte``.
+    Mit Kondensation zählt als früherer Lauf nur einer von OpenFOAM."""
+    from cfd_studio.solver.condensation import PRERUN_FILE, is_openfoam_run
+
+    if init is not None and (not setup.condensation or is_openfoam_run(init)):
         return Path(init)
-    if not all(f.is_classic_pair() for f in setup.fluids):     # eigener Löser kann das nicht: vorsichtiger Anlauf
-        return Path(init) if init is not None else None
-    if on_line:
-        on_line("CFD Studio: zuerst Startwerte" + (" und Kondensationswärme" if setup.condensation else "")
-                + " mit dem CFD-Studio-Löser …\n")
+    if not all(f.is_classic_pair() for f in setup.fluids):     # simpleFoam-Vorlauf kann das nicht: vorsichtiger Anlauf
+        return None
     start = Path(run_dir) / "startwerte"
-    start.mkdir(exist_ok=True)
+    start.mkdir(parents=True, exist_ok=True)
     pre = _own_prerun_setup(setup)
-    run_cht(geo, geo_dir, pre, mesh_dir, start, runner, on_line, n_processes=n_processes, max_passes=1,
-            map_from=init)
-    return start
+    if on_line:
+        on_line("CFD Studio: zuerst nur die Strömung mit OpenFOAM (Startwerte) …\n")
+    flows = run_cht(geo, geo_dir, pre, mesh_dir, start, runner, on_line, n_processes=n_processes, max_passes=1,
+                    flows_only=True)["fluids"]
+    for name, fl in flows.items():
+        if fl["status"] == "diverged":                    # unbrauchbar: dieses Fluid startet gleichförmig
+            shutil.rmtree(start / name, ignore_errors=True)
+    (start / PRERUN_FILE).write_text(json.dumps({"solver": "simpleFoam"}), encoding="utf-8", newline="\n")
+    return start if any(fl["status"] != "diverged" for fl in flows.values()) else None
+
+
+def _finish_condensation(summary: dict, setup: ChtSetup, say: LineCallback) -> None:
+    """Energiebilanz über das ganze Modell ergänzen und melden, ob die Kondensation eingeschwungen ist."""
+    from cfd_studio.solver import condensation as kond
+
+    flows = summary.get("wall_heat_flows") or {}
+    for gas in kond.condensing_fluids(setup):
+        # wallHeatFlux auf der Gasseite enthält nur die Leitung; die Festkörperseite den ganzen Wärmestrom
+        # (mit Verdampfungswärme) – fürs Wärmeflussdiagramm diesen auch auf der Gasseite führen
+        for patch in flows.get(gas, {}):
+            solid = patch.split("_to_", 1)[1] if "_to_" in patch else ""
+            if (other := f"{solid}_to_{gas}") in flows.get(solid, {}):
+                flows[gas][patch] = -flows[solid][other]
+    open_gases = []
+    for gas, c in summary.get("condensation", {}).items():
+        error = kond.system_balance_error(summary, setup, gas)
+        if error is not None:
+            c["energy_balance_error"] = error
+            c["converged"] = bool(c["converged"] and error < 0.01)
+        if not c["converged"]:
+            open_gases.append(gas)
+    missing = [g for g in kond.condensing_fluids(setup) if g not in summary.get("condensation", {})]
+    note = kond.NOT_MODELLED
+    if open_gases or missing or summary.get("diverged"):
+        note = f"Kondensation nicht konvergiert ({', '.join(open_gases + missing) or 'abgebrochen'}). " + note
+        say(f"Warnung: {note}\n")
+    summary["condensation_note"] = note
 
 
 def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir: Path, runner: CaseRunner,
@@ -2534,13 +2562,15 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
     """Gekoppelte Rechnung mit OpenFOAM ``chtMultiRegionSimpleFoam`` auf dem gemeinsamen Netz.
 
     ``init_from``: Lauf des CFD-Studio-Lösers auf demselben Netz – seine Felder sind die Startwerte
-    (:func:`initialize_from_run`), die Rechnung konvergiert dann deutlich schneller.
+    (:func:`initialize_from_run`), die Rechnung konvergiert dann deutlich schneller. Mit Kondensation werden
+    nur Läufe von OpenFOAM übernommen (siehe solver/condensation.py und die Bibliothek in solver/foam_lib).
 
     Stoffwerte temperaturabhängig (Gas: ideales Gas, Sutherland), Kopplung über
     ``turbulentTemperatureCoupledBaffleMixed``. Auswertung über Function Objects
     (massenstromgewichtete Temperaturen und Drücke an Ein- und Auslässen)."""
-    from cfd_studio.solver.cht_case import (STARTUP_ITERATIONS, _control_dict, switch_to_normal_numerics,
-                                            write_region_cases)
+    from cfd_studio.solver import condensation as kond
+    from cfd_studio.solver.cht_case import (STARTUP_ITERATIONS, _control_dict, damp_gas_density, speed_up_energy,
+                                            switch_to_normal_numerics, temperature_limits, write_region_cases)
 
     say = on_line or (lambda s: None)
     mesh_dir, case_dir = Path(mesh_dir), Path(case_dir)
@@ -2549,6 +2579,13 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
     setup = meshed_setup(setup, mesh_dir, say)
     _require_conditions(setup)
     _require_openings(mesh_dir, setup)
+    if bad := kond.problems(setup):
+        raise ValueError("; ".join(bad))
+    wet = list(kond.condensing_fluids(setup))
+    if wet and init_from is not None and not resume and not kond.is_openfoam_run(init_from):
+        say("CFD Studio: Kondensation – Startwerte aus dem CFD-Studio-Löser werden nicht übernommen "
+            "(Kaltstart).\n")
+        init_from = None
     # Fortsetzen (z. B. nach Abbruch): Zwischenstand vorhanden → ab letztem Zeitschritt weiter, mit der
     # Prozesszahl, mit der der Fall zerlegt wurde
     state = of_resume_state(case_dir) if resume else None
@@ -2558,6 +2595,16 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
         drop_incomplete_times(case_dir, state[1])
         say(f"CFD Studio: Fortsetzen ab Iteration {state[1]:g} ({n_processes} Prozess"
             f"{'e' if n_processes > 1 else ''}) …\n")
+        had = any((case_dir / "0" / f.name / "H2O").exists() for f in setup.fluids)
+        if had != bool(wet):
+            raise ValueError("Die Kondensation wurde seit dem abgebrochenen Lauf ein- bzw. ausgeschaltet – "
+                             "bitte neu rechnen statt fortsetzen.")
+        damp_gas_density(case_dir, setup)
+    library = None
+    if wet:                       # früh bauen: ohne Compiler scheitert der Lauf vor dem Fallaufbau
+        from cfd_studio.solver.foam_lib import ensure_library
+
+        library = ensure_library(runner, case_dir, on_line)
     for r in ([] if resume else setup.region_names):
         src = mesh_dir / "constant" / r / "polyMesh"
         dst = case_dir / "constant" / r / "polyMesh"
@@ -2578,6 +2625,8 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
             write_setup = setup
         write_setup = distribute_heat_flow(case_dir, write_setup)
         write_region_cases(case_dir, write_setup, gentle=gentle)
+        for name, value in estimated_start_temperatures(setup).items():      # Felder aus einem Lauf gehen danach vor
+            _set_start_temperature(case_dir, name, value)
         if init_from is not None:
             initialize_from_run(case_dir, setup, init_from, on_line, runner)
         apply_start_temperatures(case_dir, setup, say)
@@ -2585,29 +2634,29 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
             # topoSet bricht ohne controlDict ab; sie wird unten erneut (gleich) geschrieben
             (case_dir / "system" / "controlDict").write_text(_control_dict(setup), encoding="utf-8", newline="\n")
             _apply_region_zones(case_dir, geo, setup, runner, on_line)
-    ctrl = _control_dict(setup)
+    cond = kond.case_info(case_dir, setup, library) if wet else None
+    for gas in wet:
+        if walls := kond.outer_gas_walls(case_dir, setup, gas):
+            say(f"CFD Studio: Hinweis – an den Gaswänden ohne Festkörper ({', '.join(walls)}) wird keine "
+                "Kondensation gerechnet.\n")
+    ctrl = _control_dict(setup, cond)
     if resume:
         ctrl = re.sub(r"startFrom\s+\w+;", "startFrom       latestTime;", ctrl)
     (case_dir / "system" / "controlDict").write_text(ctrl, encoding="utf-8", newline="\n")
     _write_flow_direction(case_dir, geo, setup)
     (case_dir / "case.foam").touch()
-    cond_note = None
-    if setup.condensation and not resume:
-        src = load_condensation_sources(init_from) if init_from is not None else {}
-        if src:
-            q = apply_condensation_sources(case_dir, setup, src, runner, on_line)
-            cond_note = f"Kondensationswärme {q:.1f} W aus dem CFD-Studio-Löser als Quellen in den Festkörpern"
-            say(f"CFD Studio: {cond_note}.\n")
-        else:
-            say("Warnung: Kondensation ist eingeschaltet, aber es gibt keine Kondensationsquellen aus dem "
-                "CFD-Studio-Löser (kein Startlauf mit Kondensation, oder keine Wand unter dem Taupunkt) – "
-                "OpenFOAM rechnet ohne Kondensation.\n")
     say("CFD Studio: OpenFOAM chtMultiRegionSimpleFoam …\n")
     from cfd_studio.solver import goals as gl
     from cfd_studio.solver.openfoam_manager import request_write_now
 
     goal_list = setup.active_goals()
-    min_it = 800 if setup.pressure_driven() else 200
+    if setup.isothermal():        # Wärmestrom ist null: seine relative Schwankung sagt nichts aus
+        goal_list = [replace(g, convergence=False) if g.quantity == "heat_flow" else g for g in goal_list]
+    fast_at = (STARTUP_ITERATIONS if gentle else 0) + ENERGY_FAST_AFTER
+    min_it = max(800 if setup.pressure_driven() else 200, 0 if resume else fast_at + 100)
+    if wet:                       # sonst endete der Lauf über die Zielgrößen noch trocken
+        min_it = max(min_it, kond.required_iterations(setup))
+    watch = kond.TemperatureWatch(temperature_limits(setup)) if wet else None
     counter = {"it": 0, "last": 0, "stopped": False, "t_start": time.perf_counter()}
     m_end = re.search(r"endTime\s+([\d.eE+-]+);", (case_dir / "system" / "controlDict").read_text(encoding="utf-8"))
     end_time = float(m_end.group(1)) if m_end else float(setup.iterations)
@@ -2626,9 +2675,34 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
         _stage(say, min(t_now / end_time, 1.0), min((t_now + step) / end_time, 1.0), max(per_it * step, 0.5),
                f"OpenFOAM, Iteration {t_now:g} von {end_time:g}")
 
+    def abort(why: str) -> None:
+        counter["diverged"] = why
+        counter["stopped"] = request_write_now(case_dir)
+        say(f"CFD Studio: Rechnung unphysikalisch ({why}) – wird abgebrochen.\n")
+
+    def condensation_check() -> str | None:          # Festkörpertemperaturen und Bilanzdatei
+        for s in setup.solids:
+            d = _dat_columns(list((case_dir / "postProcessing" / s.name / f"{s.name}_tminmax")
+                                  .glob("*/fieldMinMax.dat")))
+            if d is not None and "min(T)" in d[1] and "max(T)" in d[1]:
+                why = watch.solid(s.name, float(d[1]["min(T)"][-1]), float(d[1]["max(T)"][-1]), counter["it"])
+                if why:
+                    return why
+        for gas in wet:
+            if why := kond.nonfinite(kond.read_balance(case_dir, gas)):
+                return f"{gas}: {why}"
+        return None
+
+    def condensation_converged() -> bool:
+        return all(kond.convergence(kond.read_balance(case_dir, gas), setup, setup.analysis_window)[0]
+                   for gas in wet)
+
     def feed(line: str) -> None:            # Zielgrößen während der Rechnung prüfen (wie SolidWorks „Goals“)
         if on_line:
             on_line(line)
+        if watch is not None and not counter.get("diverged"):
+            if why := watch.feed(line, counter["it"]):
+                abort(why)
         if line.startswith("Time ="):
             counter["it"] += 1
             progress(line)
@@ -2636,6 +2710,10 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
                 switched = switch_to_normal_numerics(case_dir)
                 if switched:
                     say(f"CFD Studio: Anlauf beendet – normale Einstellungen ({', '.join(switched)}).\n")
+            if counter["it"] == fast_at:
+                faster = speed_up_energy(case_dir, setup)
+                if faster:
+                    say(f"CFD Studio: Strömung steht – Temperaturen folgen ab jetzt schneller ({', '.join(faster)}).\n")
             if not counter["stopped"] and counter["it"] - counter.get("div_last", 0) >= 20:
                 counter["div_last"] = counter["it"]
                 try:
@@ -2646,13 +2724,29 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
                     counter["diverged"] = why
                     counter["stopped"] = request_write_now(case_dir)
                     say(f"CFD Studio: Rechnung divergiert ({why}) – wird abgebrochen. Abhilfe: Netz feiner, "
-                        "Massenstrom kleiner oder Startwerte aus dem CFD-Studio-Löser verwenden.\n")
+                        "Massenstrom kleiner oder eigene Startwerte vorgeben.\n")
+            if watch is not None and not counter.get("diverged") and counter["it"] % 20 == 0:
+                try:
+                    why = condensation_check()
+                except (OSError, ValueError, KeyError, IndexError):
+                    why = None
+                if why:
+                    abort(why)
             if (stop_on_goals and setup.stop_on_goals and not counter["stopped"]
                     and counter["it"] - counter["last"] >= 50):
                 counter["last"] = counter["it"]
                 try:
                     hists = of_cht_histories(case_dir, setup)
                     ok = gl.all_converged(goal_list, hists, min_it, setup.analysis_window)
+                    if ok and wet:
+                        ok = condensation_converged()
+                    err = heat_balance_error(case_dir, setup, hists, wet) if ok else None
+                    if err is not None and err > MAX_BALANCE_ERROR:
+                        ok = False
+                        if not counter.get("balance_told"):
+                            counter["balance_told"] = True
+                            say(f"CFD Studio: Zielgrößen sind stabil, die Energiebilanz ist aber erst auf {err * 100:.1f} % "
+                                f"geschlossen (Grenze {MAX_BALANCE_ERROR * 100:.0f} %) – es wird weitergerechnet.\n")
                 except Exception:  # noqa: BLE001
                     ok = False
                 if ok:
@@ -2674,13 +2768,6 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
                "mesh_islands": (mesh_info(mesh_dir) or {}).get("islands") or [],
                "fluids": {}, "solids": {}, "interfaces": [], "materials": {s.name: material_label(s.material)
                                                                        for s in setup.solids}}
-    if cond_note and init_from is not None:       # Kondensatmenge/Fläche aus dem Startlauf (eigener Löser)
-        try:
-            summary["condensation"] = json.loads((Path(init_from) / RESULT_FILE).read_text(
-                encoding="utf-8")).get("condensation") or {}
-            summary["condensation_note"] = cond_note
-        except (OSError, ValueError):
-            pass
     from cfd_studio.solver.cht_case import gas_properties
 
     if counter["it"] < 10 and not any(_fo_value(case_dir, f.name, f"{f.name}_{end}") for f in setup.fluids
@@ -2714,11 +2801,16 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
         if per_opening is not None:
             summary["fluids"][f.name]["openings"] = per_opening
     lat = {}
-    for name, c in (summary.get("condensation") or {}).items():      # Gas gibt auch die Kondensationswärme ab
-        if name in summary["fluids"] and c.get("latent_heat"):
-            lat[name] = float(c["latent_heat"])
-            summary["fluids"][name]["heat_flow"] -= lat[name]
-            summary["fluids"][name]["latent_heat"] = lat[name]
+    if wet:                       # Wärme und Mengen aus der Bilanz der Bibliothek, nicht aus m·c_p·ΔT
+        summary["condensation"] = {}
+        for gas in wet:
+            balance = kond.read_balance(case_dir, gas)
+            if not balance:
+                say(f"Warnung: keine Kondensationsbilanz für {gas} (Rechnung zu früh beendet?).\n")
+                continue
+            c = summary["condensation"][gas] = kond.gas_summary(balance, setup)
+            summary["fluids"][gas]["heat_flow"] = -kond.heat_to_walls(c)
+            summary["fluids"][gas]["latent_heat"] = lat[gas] = c["latent_heat"]
     fl = summary["fluids"]
     if len(fl) == 2:
         hot, cold = sorted(fl, key=lambda n: fl[n]["inlet_temperature"], reverse=True)
@@ -2736,6 +2828,9 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
                 summary["fluids"][n]["pressure_drop_total"] = float(h["dp_total"][1][-1])
             if n in summary["fluids"] and "v_max" in h and len(h["v_max"][1]):
                 summary["fluids"][n]["max_velocity"] = float(h["v_max"][1][-1])
+            done = max((float(x[0][-1]) for x in h.values() if len(x[0])), default=0.0)
+            if n in summary["fluids"] and done > 0:      # gerechnete Iterationen, nicht die eingestellte Grenze
+                summary["fluids"][n]["iterations"] = int(done)
         window = setup.analysis_window
         summary["goals"] = [e for n, h in hists.items()
                             for e in gl.summarize([g for g in goal_list if g.fluid == n], h, window)]
@@ -2749,6 +2844,8 @@ def run_cht_openfoam(geo: ChtGeometry, setup: ChtSetup, mesh_dir: Path, case_dir
         summary["wall_heat_flows"] = of_wall_heat_flows(case_dir, setup.region_names)
     except Exception:  # noqa: BLE001 – Zusatzauswertung
         pass
+    if wet:
+        _finish_condensation(summary, setup, say)
     try:                              # 3D-Darstellungen, Maximaltemperaturen und Bericht wie beim eigenen Löser
         export_region_views(case_dir, setup, summary, on_line)
     except Exception as exc:  # noqa: BLE001 – Auswertung der Kennwerte bleibt erhalten

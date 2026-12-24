@@ -182,7 +182,9 @@ def test_saved_image_shows_the_colour_bars(two, monkeypatch, tmp_path):
         at = area.mapFrom(two, bar.pos())
         x, top = 4 * (at.x() + 8), 4 * (at.y() + bar.TOP)
         low, high = img.pixelColor(x, top + 4 * (bar.BAR_H - 4)), img.pixelColor(x, top + 16)
-        assert low.blue() > 200 > high.blue() and high.red() > 200               # unten blau, oben rot
+        for seen, end in ((low, 0), (high, -1)):                                 # unten der kleinste Wert
+            want = bar._shown_colors()[end]
+            assert max(abs(a - b) for a, b in zip(seen.getRgb()[:3], want.getRgb()[:3])) < 40
     assert QImage(str(two.save_image(tmp_path / "film.png", min_width=0))).width() == 600
     two.plotter = None
 

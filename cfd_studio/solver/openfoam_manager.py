@@ -168,6 +168,7 @@ class Backend(Protocol):
     def terminate(self, case_dir: Path, proc: subprocess.Popen) -> None: ...
     def solver_command(self) -> list[str]: ...
     def mpirun(self, n_processes: int) -> list[str]: ...
+    def linux_path(self, path: Path | str) -> str: ...
 
 
 def default_solver_command(dialect: Dialect) -> list[str]:
@@ -191,6 +192,10 @@ class LocalBackend:
 
     def terminate(self, case_dir: Path, proc: subprocess.Popen) -> None:
         proc.terminate()
+
+    def linux_path(self, path: Path | str) -> str:
+        """Pfad, wie ihn die OpenFOAM-Programme sehen."""
+        return str(path)
 
     def solver_command(self) -> list[str]:
         return default_solver_command(self.dialect)
@@ -265,6 +270,10 @@ class WslBackend:
 
     def _linux(self, case_dir: Path | str) -> str:
         return windows_to_wsl_path(str(case_dir), self.distribution)
+
+    def linux_path(self, path: Path | str) -> str:
+        """Pfad, wie ihn die OpenFOAM-Programme sehen (innerhalb der Distribution)."""
+        return self._linux(path)
 
     def command(self, case_dir: Path, args: list[str]) -> list[str]:
         cd = self._linux(case_dir)
@@ -361,6 +370,21 @@ class _WindowsJob:
     __del__ = close
 
 
+def _resume(proc: subprocess.Popen) -> None:
+    """Angehalten gestarteten Prozess loslaufen lassen (ohne Wirkung, wenn er schon läuft)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    resume = ctypes.WinDLL("ntdll").NtResumeProcess
+    resume.argtypes, resume.restype = [wintypes.HANDLE], ctypes.c_long
+    status = resume(int(proc._handle))
+    if status < 0 and proc.poll() is None:
+        proc.kill()
+        raise OpenFOAMError(f"Der Löser ließ sich nicht starten (Windows-Status {status & 0xffffffff:#x}).")
+
+
 # Windows: klassische Pfadgrenze 260 Zeichen je Datei. Innerhalb eines Falls kommen bis etwa 80 Zeichen dazu
 # (processorN, Zeitordner, Bereichs- und Auswertungsnamen).
 WINDOWS_MAX_CASE_PATH = 170
@@ -380,6 +404,9 @@ class WindowsBackend:
     dialect: Dialect = Dialect.ESI
 
     encoding = "mbcs"                   # OpenFOAM schreibt Umlaute in Pfaden im Windows-Zeichensatz
+    # Angehalten starten (CREATE_SUSPENDED), ``started`` bindet und lässt loslaufen: Sonst kann mpiexec schon
+    # Löser gestartet haben, die dann nicht zum Auftragsobjekt gehören und einen Absturz überleben
+    start_flags = 0x4 if sys.platform == "win32" else 0
 
     def started(self, proc: subprocess.Popen) -> None:
         """Gleich nach dem Start aufgerufen: Prozessbaum an CFD Studio binden."""
@@ -387,6 +414,8 @@ class WindowsBackend:
             proc.cfd_job = _WindowsJob(proc)
         except (OSError, AttributeError):       # schon beendet oder nicht erlaubt: dann ohne
             proc.cfd_job = None
+        finally:
+            _resume(proc)
 
     def path_problem(self, case_dir: Path | str) -> str | None:
         """Pfade, an denen OpenFOAM für Windows scheitert, vorher verständlich melden."""
@@ -665,10 +694,11 @@ class CaseRunner:
                     raise Cancelled("Berechnung wurde abgebrochen")
                 self._case_dir = case_dir
                 self._step = log_name
+                flags = NO_WINDOW.get("creationflags", 0) | getattr(self.backend, "start_flags", 0)
                 self._proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding=getattr(self.backend, "encoding", "utf-8"), errors="replace", bufsize=1,
-                    **NO_WINDOW, **popen_options(self.backend, case_dir),
+                    creationflags=flags, **popen_options(self.backend, case_dir),
                 )
                 started = getattr(self.backend, "started", None)
                 if started:

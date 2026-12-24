@@ -153,11 +153,11 @@ def test_rows_move_with_the_kind(app):
     """Jedes Feld gibt es nur einmal; beim Wechsel der Art liegt es in der passenden Gruppe und Reihenfolge."""
     e, _f = page("cut")
     assert shown_rows(e, "Auswahl") == ["select_row", "orientation", "place", "pos_row"]
-    assert shown_rows(e, "Konturen") == ["field", "levels_row", "fixed", "clim_row", "profile"]
+    assert shown_rows(e, "Konturen") == ["field", "levels_row", "own_scales", "fixed", "clim_row", "profile"]
     e.set_feature(ft.new_feature("trajectories", []))
     assert shown_rows(e, "Startpunkte") == ["source_row", "all_faces", "mesh_based", "count", "spacing"]
     assert shown_rows(e, "Erscheinungsbild") == ["path_style", "width", "arrows", "path_color", "field",
-                                                 "levels_row", "fixed", "clim_row", "opacity"]
+                                                 "levels_row", "own_scales", "fixed", "clim_row", "opacity"]
     assert shown_rows(e, "Zwangsbedingungen") == ["max_length", "max_time"]
     assert not e.groups["Konturen"].isVisibleTo(e)
     e.set_feature(ft.new_feature("iso", []))

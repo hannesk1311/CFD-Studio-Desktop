@@ -772,24 +772,6 @@ def test_selftest_report_text():
     assert "Nicht bestanden" in report_text([SelfTestStep("Baugruppe zerlegen", False, "Fehler")])
 
 
-def test_condensation_sources_roundtrip(tmp_path):
-    """Kondensationswärme je Festkörperzelle wird abgelegt und wieder gelesen; nur bei eingeschalteter Kondensation."""
-    import numpy as np
-    from types import SimpleNamespace
-
-    from cfd_studio.core.cht_workflow import load_condensation_sources, save_condensation_sources
-
-    solids = [SimpleNamespace(name="fest_a"), SimpleNamespace(name="fest_b")]
-    setup = SimpleNamespace(solids=solids, condensation=True)
-    src = [np.array([0.0, 2.5, 0.0, 1.0]), np.zeros(3)]
-    assert save_condensation_sources(tmp_path, setup, src) is True
-    got = load_condensation_sources(tmp_path)
-    assert list(got) == ["fest_a"] and got["fest_a"].tolist() == [0.0, 2.5, 0.0, 1.0]
-    assert save_condensation_sources(tmp_path / "x", SimpleNamespace(solids=solids, condensation=False), src) is False
-    assert save_condensation_sources(tmp_path, setup, None) is False
-    assert load_condensation_sources(tmp_path / "leer") == {}
-
-
 def test_gentle_numerics_and_switch(tmp_path):
     """Vorsichtiger Anlauf: Aufwind für den Impuls und stärkere Relaxation; *.normal wird später eingesetzt."""
     from cfd_studio.solver.cht_case import fluid_numerics, switch_to_normal_numerics
@@ -798,6 +780,10 @@ def test_gentle_numerics_and_switch(tmp_path):
     normal, gentle = fluid_numerics("abgas", lim), fluid_numerics("abgas", lim, gentle=True)
     assert "linearUpwind" in normal["fvSchemes"] and "linearUpwind" not in gentle["fvSchemes"]
     assert gentle["fvSolution"] != normal["fvSolution"]
+    # Gasdichte gedämpft (sonst schaukeln sich Druck und Dichte auf), konstante Flüssigkeitsdichte nicht
+    for soft in (False, True):
+        assert "rho 0.05;" in fluid_numerics("abgas", lim, gentle=soft, gas=True)["fvSolution"]
+        assert "rho 1;" in fluid_numerics("wasser", lim, gentle=soft)["fvSolution"]
     d = tmp_path / "system" / "abgas"
     d.mkdir(parents=True)
     for name in ("fvSchemes", "fvSolution"):
@@ -807,19 +793,35 @@ def test_gentle_numerics_and_switch(tmp_path):
     assert (d / "fvSchemes").read_text() == normal["fvSchemes"] and not (d / "fvSchemes.normal").exists()
 
 
+def test_old_runs_continue_with_damped_gas_density(tmp_path):
+    """Fortsetzen: Läufe aus älteren Versionen haben für Gase noch „rho 1“."""
+    from types import SimpleNamespace as NS
+
+    from cfd_studio.solver.cht_case import damp_gas_density, fluid_numerics
+
+    setup = NS(fluids=[NS(name="abgas", kind="gas"), NS(name="wasser", kind="liquid")])
+    old = fluid_numerics("abgas", "    rhoMin 0.1;\n")["fvSolution"]
+    for name in ("abgas", "wasser"):
+        (tmp_path / "system" / name).mkdir(parents=True)
+        (tmp_path / "system" / name / "fvSolution").write_text(old, encoding="utf-8")
+    (tmp_path / "system" / "abgas" / "fvSolution.normal").write_text(old, encoding="utf-8")
+    assert damp_gas_density(tmp_path, setup) == ["abgas"] and damp_gas_density(tmp_path, setup) == []
+    want = fluid_numerics("abgas", "    rhoMin 0.1;\n", gas=True)["fvSolution"]
+    assert all((tmp_path / "system" / "abgas" / n).read_text(encoding="utf-8") == want
+               for n in ("fvSolution", "fvSolution.normal"))
+    assert (tmp_path / "system" / "wasser" / "fvSolution").read_text(encoding="utf-8") == old
+
+
 def test_openfoam_start_values_reuses_previous_run(tmp_path):
-    """Frühere Läufe werden weiterverwendet; ein Vorlauf nur ohne Lauf bzw. ohne Kondensationsquellen."""
+    """Frühere Läufe werden weiterverwendet (mit Kondensation: siehe test_condensation_openfoam)."""
     from types import SimpleNamespace
 
-    from cfd_studio.core.cht_workflow import COND_SOURCES_FILE, openfoam_start_values
+    from cfd_studio.core.cht_workflow import openfoam_start_values
 
     prev = tmp_path / "prev"
     prev.mkdir()
     plain = SimpleNamespace(condensation=False)
     assert openfoam_start_values(None, None, plain, None, tmp_path, None, None, 1, prev) == prev
-    (prev / COND_SOURCES_FILE).write_bytes(b"x")
-    assert openfoam_start_values(None, None, SimpleNamespace(condensation=True), None, tmp_path, None, None, 1,
-                                 prev) == prev
 
 
 def test_part_groups_and_screw_suggestion():

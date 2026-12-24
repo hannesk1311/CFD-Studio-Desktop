@@ -1,7 +1,7 @@
 # Randbedingungen an Öffnungen (Baugruppe)
 
-**Wozu:** Je Öffnung (Deckel) festlegen, was dort passiert – wie „Boundary
-Condition“ in SolidWorks Flow Simulation. Ein Strömungsraum darf beliebig
+**Wozu:** Je Öffnung (Deckel) festlegen, was dort passiert.
+Ein Strömungsraum darf beliebig
 viele Öffnungen haben.
 
 ## So geht's
@@ -20,7 +20,12 @@ viele Öffnungen haben.
 | Drucköffnung | Umgebungsdruck, statischer Druck, Totaldruck (bar absolut), Lüfter (Einlass oder Auslass) |
 | Wand | an einer gewählten Öffnung: dort steht keine Bedingung mehr. Ohne Öffnung: [Wandbedingung](wandbedingungen.md) an Flächen |
 
-- **Strömungsparameter:** Wert, Profil und Drall.
+- **Strömungsparameter:** Größe und Wert, Profil und Drall. Die Größe
+  (Massenstrom, Volumenstrom, Geschwindigkeit, Machzahl) lässt sich hier
+  oder in der Typliste umschalten. Der Durchfluss bleibt dabei gleich: Der
+  Wert wird mit der Fläche der Öffnung und der Dichte umgerechnet, bei Gasen
+  mit der Temperatur der Öffnung (Auslass: Eintrittstemperatur) und dem
+  Austrittsdruck.
 - **Thermodynamische Parameter:** bei Drucköffnungen der Druck P, dazu die
   Temperatur dessen, was durch die Öffnung einströmt.
 - **Turbulenzparameter:** Intensität (Vorgabe 5 %) und Mischungsweg

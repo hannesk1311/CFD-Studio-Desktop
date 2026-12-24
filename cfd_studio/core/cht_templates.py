@@ -29,6 +29,7 @@ FLUID_KEYS = ("name", "flow_kind", "flow_value", "t_inlet", "p_outlet", "t_mean"
               "water_fraction", "periodic_pair", "periodic_kind", "periodic_axis", "particles")
 SETTING_KEYS = ("surface_level", "fluid_level", "iterations", "axial_stretch", "layers", "layer_expansion",
                 "layer_final", "solver", "temperature_dependent", "solid_temperature_dependent", "condensation",
+                "condensation_start", "condensation_ramp",
                 "gravity", "map_previous", "energy_second_order", "bridge_islands", "radiation", "wall_emissivity",
                 "gas_absorption", "turbulence_model", "t_start_fluid", "t_start_solid")
 # „Berechnungsoptionen“: nur in der Vorlage, wenn vom Standard abweichend

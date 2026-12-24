@@ -1,8 +1,15 @@
 """Gemeinsame Einstellungen der Tests."""
 
+import os
 import sys
+from pathlib import Path
 
 import pytest
+
+# Ohne Bildschirm („offscreen“) findet Qt unter Windows keine Schriften; Breiten und Zeilenumbrüche stimmen dann nicht
+_FONTS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
+if sys.platform == "win32" and _FONTS.is_dir():
+    os.environ.setdefault("QT_QPA_FONTDIR", str(_FONTS))
 
 
 @pytest.fixture(autouse=True)

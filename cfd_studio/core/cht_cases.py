@@ -46,7 +46,7 @@ FLUID_FIELDS = {
 GLOBAL_CHOICES = {
     "turbulence_model": list(TURBULENCE_MODELS),
     "radiation": list(RADIATION_MODELS),
-    "solver": ["own", "openfoam"],
+    "solver": ["openfoam"],                     # der eigene Löser ist derzeit nicht wählbar
 }
 GLOBAL_NUMBERS = {"wall_emissivity": (0.0, 1.0), "gas_absorption": (0.0, 100.0)}
 TEXT_KEYS = {"material"} | set(GLOBAL_CHOICES)

@@ -141,7 +141,7 @@ TOOLS = [
     _fn("neu", "Baugruppe zerlegen: Bauteile, Strömungsräume, Öffnungen finden, neues Projekt anlegen. "
                "Dauert 1–20 min.", {
         "symmetrie": {"type": "string", "enum": list(SYMMETRIES),
-                      "description": "Halbmodell an Symmetrieebene, sonst none"},
+                      "description": "immer none (ganzes Modell); Halbmodell nur, wenn der Nutzer es ausdrücklich verlangt"},
         "deckel": {"type": "array", "items": {"type": "string"},
                    "description": "Namensteile weiterer Bauteile, die als Deckel (Öffnung) gelten"},
         "ignorieren": {"type": "array", "items": {"type": "string"},
@@ -155,7 +155,6 @@ TOOLS = [
     _fn("rechnen", "Simulation rechnen (Minuten bis über eine Stunde).", {
         "openfoam": {"type": "boolean", "description": "mit OpenFOAM rechnen (Standard, sofern im Setup nichts "
                                                        "anderes steht)"},
-        "cfdstudio": {"type": "boolean", "description": "mit dem schnellen eigenen CFD-Studio-Löser statt OpenFOAM"},
         "iterationen": {"type": "integer", "description": "Iterationsgrenze, z. B. 1500"}}),
     _fn("ergebnis", "Alle Kennwerte eines Laufs (lange Tabelle, 50–80 Zeilen): Wärmeleistung, Temperaturen, "
                     "Druckverluste, Wärmedurchgang, Festkörper, Qualitätsprüfungen. Für Detailfragen.", {
@@ -809,8 +808,7 @@ class Assistant:
         if name == "netz":
             return self._sim("netz", [str(folder)])
         if name == "rechnen":
-            extra = (["--cfdstudio"] if args.get("cfdstudio") else
-                     ["--openfoam"] if args.get("openfoam") else [])
+            extra = ["--openfoam"]
             if args.get("iterationen"):
                 n = int(args["iterationen"])
                 if not 1 <= n <= 100000:

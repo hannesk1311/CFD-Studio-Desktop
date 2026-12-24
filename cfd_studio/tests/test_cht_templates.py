@@ -20,6 +20,26 @@ def _geo(symmetry=None):
                        bodies, [], [], 0.0, {}, (0, 0, 0, 0.1, 0.1, 0.1), symmetry=symmetry)
 
 
+def test_condensation_is_off_by_default():
+    """Kondensation rechnet nur, wer sie einschaltet: neues Projekt, Assistent, Vorlagen, Beispiele."""
+    import json
+    from pathlib import Path
+
+    import cfd_studio
+    from cfd_studio.core.project_setup import ProjectSetup
+    from cfd_studio.solver.cht_case import ChtSetup, default_setup
+
+    assert default_setup(_geo()).condensation is False and ProjectSetup().condensation is False
+    assert ChtSetup.from_dict({k: v for k, v in default_setup(_geo()).to_dict().items()
+                               if k != "condensation"}).condensation is False
+    assert not any(apply_template(t, _geo(), True).condensation for t in BUILTIN)
+    examples = list((Path(cfd_studio.__file__).parent / "examples").glob("*.json"))
+    assert examples
+    for f in examples:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert not d.get("condensation") and not (d.get("setup") or {}).get("condensation"), f.name
+
+
 def test_builtin_template():
     s = apply_template(BUILTIN[0], _geo(("x", -1)), True)
     gas = next(f for f in s.fluids if f.kind == "gas")

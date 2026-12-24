@@ -323,7 +323,8 @@ def panel_options(panel) -> CalcOptions:
     setup = panel.current_setup()
     return CalcOptions(
         max_iterations=panel.iterations.value(), solver=setup.solver,
-        solvers=[(panel.solver.itemData(i), panel.solver.itemText(i)) for i in range(panel.solver.count())],
+        solvers=[(panel.solver.itemData(i), panel.solver.itemText(i)) for i in range(panel.solver.count())
+                 if panel.solver.model().item(i).isEnabled()],
         stop_on_goals=setup.stop_on_goals, analysis_window=setup.analysis_window,
         goals=copy.deepcopy(setup.active_goals()),
         open_fluids=tuple(f.name for f in setup.fluids if f.openings is not None and not f.periodic_pair),

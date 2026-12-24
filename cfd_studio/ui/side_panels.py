@@ -243,7 +243,7 @@ class RegionsPanel(QWidget):
 class StartPage(QWidget):
     """Startseite: Assistent, Öffnen, zuletzt geöffnete Projekte, Beispiele."""
 
-    action_requested = Signal(str)        # "wizard", "template", "open", "example", "example_hx", "cht", "guide"
+    action_requested = Signal(str)        # "wizard", "template", "open", "example", "example_bundle", "cht", "guide"
     recent_requested = Signal(str)        # Pfad eines zuletzt geöffneten Projekts
 
     def __init__(self, parent=None):
@@ -265,7 +265,7 @@ class StartPage(QWidget):
             ("template", "Neu aus Vorlage …", "report"),
             ("open", "Projekt öffnen …", "project"),
             ("example", "Beispiel:\n90°-Rohrbogen", "geometry"),
-            ("example_hx", "Beispiel:\nWärmetauscher", "regions"),
+            ("example_bundle", "Beispiel:\nRohrbündel-Wärmetauscher", "regions"),
             ("guide", "Erste Schritte\n(Anleitung)", "inputs"),
         )
         self.buttons = {}

@@ -437,7 +437,11 @@ def test_default_processes_is_five_but_capped_by_machine(monkeypatch):
     from cfd_studio.core import resource_manager as rm
     from cfd_studio.solver.cht_case import ChtSetup
 
+    monkeypatch.setattr(rm, "_local_cores", lambda: 6)
     monkeypatch.setattr(rm.os, "cpu_count", lambda: 12)
+    assert rm.process_limits()[0] == 6                     # wählbar sind nur physische Kerne
+    from cfd_studio.core.sim_cli import check_setup_change
+    assert check_setup_change({"prozesse": 12}, {})["n_processes"] == 6
     assert rm.default_processes() == 5
     assert ChtSetup(fluids=[], solids=[], cell_size=0.004).n_processes == 5
     monkeypatch.setattr(rm.os, "cpu_count", lambda: 2)

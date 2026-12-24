@@ -191,10 +191,15 @@ def test_mesh_with_a_single_region_moves_to_the_region_folder(tmp_path):
 
     (tmp_path / "constant" / "polyMesh").mkdir(parents=True)
     (tmp_path / "constant" / "polyMesh" / "owner").write_text("x")
+    (tmp_path / "system").mkdir()
+    for name in ("fvSchemes", "fvSolution"):
+        (tmp_path / "system" / name).write_text(name)
     _single_region_mesh(tmp_path, ["fluid1", "fest"])
     assert not (tmp_path / "constant" / "fluid1").exists()
     _single_region_mesh(tmp_path, ["fluid1"])
     assert (tmp_path / "constant" / "fluid1" / "polyMesh" / "owner").read_text() == "x"
+    for name in ("fvSchemes", "fvSolution"):                       # sonst bricht checkMesh -region ab
+        assert (tmp_path / "system" / "fluid1" / name).read_text() == name
 
 
 def test_goal_at_a_single_opening(tmp_path):

@@ -370,8 +370,8 @@ def surface_parameters(run_dir: Path, summary: dict, geometry_dir: Path | None =
     for (part, partner), g in groups.items():          # Bezeichnungen vereinheitlichen
         if partner in key_name:
             partner = f"{key_name[partner]} (Rand, ungekoppelt)"
-        elif partner.startswith("fest_"):
-            partner = f"Festkörper {partner[5:]}"
+        elif partner.startswith("fest_") or partner in {s.name for s in setup.solids}:
+            partner = f"Festkörper {partner.removeprefix('fest_')}"
         elif partner not in fluid_walls and partner != "Umgebung (außen)" and not partner.startswith("Festkörper"):
             partner = f"Öffnung {partner}"
         m = merged.setdefault((part, partner), {"area": 0.0, "tA": 0.0, "t_max": -np.inf, "q": 0.0})
@@ -1378,6 +1378,15 @@ def result_rows(summary: dict, derived: dict) -> list[tuple[str, str, str, str]]
              "zusätzlich an die Wand abgegeben (Brennwertnutzen)"
              + (f", ganzes Bauteil {c['latent_heat'] * fac:.1f} W" if half else "")))
         add((sec, "Kondensierende Wandfläche", f"{c['area'] * 1e4:.0f} cm²", "Wand unter dem Taupunkt"))
+        if "vapour_outflow_kg_h" in c:                          # OpenFOAM: Bilanzen der Bibliothek
+            add((sec, "Wasserdampf am Austritt", f"{c['vapour_outflow_kg_h']:.3f} kg/h",
+                 f"Zustrom − Kondensat; Bilanzfehler {abs(c['water_balance_error']) * 100:.2f} %"))
+            if c["energy_balance_error"] >= 0:                  # -1: mit Strahlung nicht bestimmt
+                add((sec, "Fehler der Energiebilanz", f"{c['energy_balance_error'] * 100:.2f} %", ""))
+            add((sec, "Eingeschwungen", "ja" if c["converged"] else "NEIN",
+                 "" if c["converged"] else "Werte nicht belastbar – mehr Iterationen rechnen"))
+    if summary.get("condensation_note"):
+        add(("Kondensation", "Hinweis", summary["condensation_note"], ""))
     if summary.get("property_iterations"):
         add(("Berechnung", "Gekoppelte Durchläufe", str(summary["property_iterations"]),
              ", ".join(x for x, on in (("temperaturabhängige Stoffwerte",

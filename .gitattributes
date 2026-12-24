@@ -2,3 +2,9 @@
 *.sh text eol=lf
 *.step binary
 *.stp binary
+# OpenFOAM-Bibliothek: in der WSL übersetzt, braucht LF
+cfd_studio/solver/foam_lib/** text eol=lf
+cfd_studio/solver/foam_lib/windows/**/*.dll binary
+tools/kondensation_windows/** text eol=lf
+tools/kondensation_test/** text eol=lf
+*.cfdbeispiel binary

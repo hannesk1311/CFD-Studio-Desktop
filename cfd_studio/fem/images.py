@@ -24,7 +24,7 @@ QUANTITIES = {
     "stress": (STRESS, "solidworks", "Vergleichsspannung (von Mises)"),
     "safety": (SAFETY, "RdYlGn", "Sicherheit gegen Fließen (Dehngrenze bei der Temperatur dort ÷ Spannung)"),
     "disp": (DISP, "solidworks", "Verformung (überhöht dargestellt)"),
-    "temp": (TEMP, "solidworks", "Temperatur aus der CFD-Rechnung"),
+    "temp": (TEMP, "inferno", "Temperatur aus der CFD-Rechnung"),
 }
 SAFETY_MAX = 5.0
 
