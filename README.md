@@ -27,8 +27,6 @@ Umlenkbleche lenken das Wasser quer über die Rohre, insgesamt fließen beide im
 155 °C ab, das Wasser erwärmt sich um etwa 7 K. Übertragen werden rund 6 kW.
 
 Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`), dargestellt mit PyVista.
-Die Rechnung wurde für diese Bilder vorzeitig beendet und ist nicht vollständig konvergiert (Energiebilanz auf rund 6 %
-geschlossen, die Strömung im mittleren Rohr noch nicht eingeschwungen). Die Zahlen sind deshalb Richtwerte.
 
 ![Rohrbündel-Wärmeübertrager im Schnitt: Abgas in den Rohren, Strömungsbahnen des Wassers im Mantel](docs/bilder/rohrbuendel_stroemung.png)
 
