@@ -20,24 +20,28 @@ OpenFOAM (via WSL2 or natively on Windows), including STEP import, meshing, post
 - **Auswertung:** Schnitte, Stromlinien, Isoflächen, Berichte als PDF und Word, Export nach Excel
 - **KI-Assistent (optional):** lokal mit Ollama oder über einen eigenen API-Zugang
 
-## Beispiel: Doppelrohr-Wärmeübertrager
+## Beispiel: Rohrbündel-Wärmeübertrager
 
-Heißes Abgas (300 °C) strömt durch das Innenrohr, Wasser (60 °C) im Gleichstrom durch den Ringspalt. Das Abgas kühlt
-dabei auf 165 °C ab. Die Bilder zeigen das mitgelieferte Beispiel als Halbmodell mit einem feineren Netz (rund 621.000
-Zellen), gerechnet mit OpenFOAM (`chtMultiRegionSimpleFoam`) und dargestellt mit PyVista.
+Heißes Abgas (300 °C, 144 kg/h) strömt durch 19 Stahlrohre, Wasser (60 °C, 12 l/min) umspült sie im Mantel. Sechs
+Umlenkbleche lenken das Wasser quer über die Rohre, insgesamt fließen beide im Gegenstrom. Das Abgas kühlt auf rund
+155 °C ab, das Wasser erwärmt sich um etwa 7 K. Übertragen werden rund 6 kW.
 
-![Temperaturfeld im aufgeschnittenen Doppelrohr-Wärmeübertrager](docs/bilder/doppelrohr_temperatur.png)
+Gerechnet als Halbmodell mit rund 1,39 Mio. Zellen in OpenFOAM (`chtMultiRegionSimpleFoam`), dargestellt mit PyVista.
+Die Rechnung wurde für diese Bilder vorzeitig beendet und ist nicht vollständig konvergiert (Energiebilanz auf rund 6 %
+geschlossen, die Strömung im mittleren Rohr noch nicht eingeschwungen). Die Zahlen sind deshalb Richtwerte.
 
-*Temperatur in Abgas, Stahl und Wasser, Blick auf die Schnittebene. Länge auf 30 % gestaucht.*
+![Rohrbündel-Wärmeübertrager im Schnitt: Abgas in den Rohren, Strömungsbahnen des Wassers im Mantel](docs/bilder/rohrbuendel_stroemung.png)
 
-![Strömungsbahnen von Wasser und Abgas](docs/bilder/doppelrohr_stroemungsbahnen.png)
+*Abgastemperatur in den Rohren und Strömungsbahnen des Wassers. Das Abgas tritt links ein, das Wasser unten rechts ein
+und oben links aus. Über 0,3 m/s bleibt die Farbe des Wassers gleich.*
 
-*Strömungsbahnen: Das Wasser wirbelt nach dem Eintritt (rechts) um das Innenrohr und beruhigt sich dann. Abgas
-einfarbig violett. Länge auf 30 % gestaucht; über 1,6 m/s bleibt die Farbe rot.*
+![Temperaturfeld im aufgeschnittenen Rohrbündel-Wärmeübertrager](docs/bilder/rohrbuendel_temperatur.png)
 
-![Geschwindigkeit am Wassereintritt](docs/bilder/doppelrohr_wassereintritt.png)
+*Temperatur in Abgas, Stahl und Wasser.*
 
-*Detail am Wassereintritt, unverzerrt: Geschwindigkeit des Wassers im Schnitt, Stahl grau, Abgas violett.*
+![Temperatur des Wassers in den Kammern zwischen den Umlenkblechen](docs/bilder/rohrbuendel_wassertemperatur.png)
+
+*Das Wasser erwärmt sich von Kammer zu Kammer (eigene Farbskala; über 70 °C bleibt die Farbe gleich).*
 
 ## Installation
 
